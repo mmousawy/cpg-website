@@ -63,7 +63,7 @@ function PhotoPageBackButtonChrome({
         variant !== 'toolbar' && 'px-2.5',
         'text-sm font-medium text-foreground',
         variant === 'floating' && [
-          'pointer-events-auto absolute left-2 top-2 z-30 max-w-[min(100%-1rem,20rem)]',
+          'pointer-events-auto absolute left-2 top-2 z-40 max-w-[min(100%-1rem,20rem)]',
           'bg-background/90 shadow-sm backdrop-blur-sm',
           'transition-[opacity,border-color,background-color] duration-300 hover:border-primary hover:bg-background',
         ],

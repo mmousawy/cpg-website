@@ -46,7 +46,7 @@ function PhotoPageFullscreenButtonChrome({
       className={clsx(
         'inline-flex size-8 shrink-0 items-center justify-center rounded-full border text-foreground',
         variant === 'floating' && [
-          'pointer-events-auto absolute right-2 top-2 z-30 border-border-color bg-background/90',
+          'pointer-events-auto absolute right-2 top-2 z-40 border-border-color bg-background/90',
           'shadow-sm backdrop-blur-sm',
           'transition-[opacity,border-color,background-color] duration-300 hover:border-primary hover:bg-background',
         ],

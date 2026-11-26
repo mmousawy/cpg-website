@@ -186,7 +186,7 @@ export default function AlbumFilmstrip({
   const [loadedFrom, setLoadedFrom] = useState(() => Math.max(0, anchor - BLURHASH_BATCH));
   const [loadedThrough, setLoadedThrough] = useState(() => Math.min(photos.length - 1, anchor + BLURHASH_BATCH));
   const thumbsReady = useSyncExternalStore(
-    () => () => {},
+    () => () => { },
     () => true,
     () => false,
   );
@@ -287,6 +287,7 @@ export default function AlbumFilmstrip({
 
   return (
     <div
+      data-photo-filmstrip=""
       className={clsx(
         'w-full flex justify-center pb-0 pt-2 md:py-2',
         'md:max-w-[calc(100vw-432px)] lg:max-w-[calc(100vw-608px)]',
