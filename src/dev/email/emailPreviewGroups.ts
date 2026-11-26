@@ -24,6 +24,7 @@ export const emailPreviewGroups: EmailPreviewGroup[] = [
     slugs: [
       'account-deletion',
       'admin-suspension-deletion-scheduled',
+      'admin-unsuspension',
       'inactivity-deletion-scheduled',
       'onboarding-reminder',
       'signup',

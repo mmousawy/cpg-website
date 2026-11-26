@@ -1,11 +1,17 @@
 import { sendAppEmail } from '@/lib/email/sendAppEmail';
-import { revalidateAll } from '@/app/actions/revalidate';
+import { revalidateAll, revalidateProfile } from '@/app/actions/revalidate';
+import { expireMemberListCaches } from '@/lib/cache/expireTag';
 import type { Tables } from '@/database.types';
 import { AccountDeletionEmail } from '@/emails/account-deletion';
 import { checkIsAdmin } from '@/lib/auth/checkIsAdmin';
 import { buildPostgrestIlikeOr } from '@/lib/search/fuzzyQuery';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { AdminSuspensionDeletionScheduledEmail } from '@/emails/admin-suspension-deletion-scheduled';
+import { AdminUnsuspensionEmail } from '@/emails/admin-unsuspension';
+import {
+  removeMemberProfileBanner,
+  removeMemberProfileLinks,
+} from '@/lib/admin/removeMemberProfileContent';
 import {
   blockClientIpsForProfile,
   unblockClientIpsForProfile,
@@ -23,6 +29,7 @@ type Profile = Pick<Tables<'profiles'>,
   | 'full_name'
   | 'nickname'
   | 'avatar_url'
+  | 'banner_url'
   | 'is_admin'
   | 'created_at'
   | 'last_logged_in'
@@ -94,7 +101,7 @@ export async function GET(request: NextRequest) {
     let query = adminSupabase
       .from('profiles')
       .select(
-        'id, email, full_name, nickname, avatar_url, is_admin, created_at, last_logged_in, suspended_at, suspended_reason, deletion_scheduled_at, deletion_source, under_review_at, website, bio, social_links, link_publish_state, newsletter_opt_in, terms_accepted_at',
+        'id, email, full_name, nickname, avatar_url, banner_url, is_admin, created_at, last_logged_in, suspended_at, suspended_reason, deletion_scheduled_at, deletion_source, under_review_at, website, bio, social_links, link_publish_state, newsletter_opt_in, terms_accepted_at',
         { count: 'exact' },
       )
       .eq('is_service_account', false);
@@ -307,17 +314,19 @@ export async function PATCH(request: NextRequest) {
       // Unsuspend user
       const { data: before } = await adminSupabase
         .from('profiles')
-        .select('deletion_source, deletion_scheduled_at')
+        .select('deletion_source, deletion_scheduled_at, nickname, email, full_name, suspended_reason')
         .eq('id', userId)
         .single();
 
       const clearSchedule = before?.deletion_source === 'suspension';
+      const priorSuspendedReason = before?.suspended_reason ?? null;
 
       const { error: updateError } = await adminSupabase
         .from('profiles')
         .update({
           suspended_at: null,
           suspended_reason: null,
+          under_review_at: null,
           ...(clearSchedule
             ? { deletion_scheduled_at: null, deletion_source: null }
             : {}),
@@ -331,10 +340,116 @@ export async function PATCH(request: NextRequest) {
 
       await unblockClientIpsForProfile(userId);
 
-      // Revalidate all pages (unsuspended users affect homepage, profiles, galleries, etc.)
-      await revalidateAll();
+      const nickname = before?.nickname?.trim() || null;
+      if (nickname) {
+        expireMemberListCaches(nickname);
+        await revalidateProfile(nickname);
+      } else {
+        await revalidateAll();
+      }
+
+      const memberEmail = before?.email;
+      if (memberEmail && !shouldSkipNotificationsAndEmails(memberEmail, { userId })) {
+        try {
+          const html = await render(
+            AdminUnsuspensionEmail({
+              fullName: before?.full_name || before?.nickname || memberEmail,
+              recipientEmail: memberEmail,
+              nickname: before?.nickname,
+              suspendedReason: priorSuspendedReason,
+              deletionWasCanceled: clearSchedule,
+            }),
+          );
+          await sendAppEmail({
+            from: 'Creative Photography Group <noreply@creativephotography.group>',
+            to: memberEmail,
+            subject: 'Your account suspension has been lifted',
+            html,
+          });
+        } catch (emailError) {
+          console.error('Failed to send unsuspension email:', emailError);
+        }
+      }
 
       return NextResponse.json({ success: true, message: 'User unsuspended' });
+    } else if (action === 'publish') {
+      const { data: profile } = await adminSupabase
+        .from('profiles')
+        .select('nickname, suspended_at, under_review_at')
+        .eq('id', userId)
+        .single();
+
+      if (!profile) {
+        return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
+      }
+
+      if (profile.suspended_at) {
+        return NextResponse.json(
+          { error: 'Member is suspended; unsuspend first' },
+          { status: 400 },
+        );
+      }
+
+      if (!profile.under_review_at) {
+        return NextResponse.json(
+          { error: 'Member is not under review' },
+          { status: 400 },
+        );
+      }
+
+      const { error: updateError } = await adminSupabase
+        .from('profiles')
+        .update({ under_review_at: null })
+        .eq('id', userId);
+
+      if (updateError) {
+        console.error('Error publishing profile:', updateError);
+        return NextResponse.json({ error: 'Failed to publish profile' }, { status: 500 });
+      }
+
+      const nickname = profile.nickname?.trim() || null;
+      if (nickname) {
+        expireMemberListCaches(nickname);
+        await revalidateProfile(nickname);
+      } else {
+        await revalidateAll();
+      }
+
+      return NextResponse.json({ success: true, message: 'Profile published' });
+    } else if (action === 'remove-links') {
+      try {
+        const { nickname, changed } = await removeMemberProfileLinks(adminSupabase, userId);
+        if (!changed) {
+          return NextResponse.json({ success: true, message: 'No profile links to remove' });
+        }
+        if (nickname) {
+          expireMemberListCaches(nickname);
+          await revalidateProfile(nickname);
+        } else {
+          await revalidateAll();
+        }
+        return NextResponse.json({ success: true, message: 'Profile links removed' });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to remove links';
+        return NextResponse.json({ error: message }, { status: 500 });
+      }
+    } else if (action === 'remove-banner') {
+      try {
+        const { nickname, changed } = await removeMemberProfileBanner(adminSupabase, userId);
+        if (!changed) {
+          return NextResponse.json({ success: true, message: 'No profile banner to remove' });
+        }
+        if (nickname) {
+          expireMemberListCaches(nickname);
+          await revalidateProfile(nickname);
+        } else {
+          await revalidateAll();
+        }
+        return NextResponse.json({ success: true, message: 'Profile banner removed' });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to remove banner';
+        return NextResponse.json({ error: message }, { status: 500 });
+      }
     } else if (action === 'cancel-deletion') {
       // Cancel scheduled deletion
       const { error: updateError } = await adminSupabase
