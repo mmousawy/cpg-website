@@ -91,7 +91,7 @@ export default function LearnSlideContent({ slide, presenter = true }: LearnSlid
       const Interactive = learnInteractives[slide.interactiveId];
       return (
         <div
-          className="mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col items-stretch gap-6"
+          className="mx-auto flex min-h-0 w-full min-w-0 flex-col items-stretch gap-6"
         >
           {slide.heading && (
             <h2

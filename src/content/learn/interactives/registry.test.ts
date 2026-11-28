@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { learnInteractiveCatalog } from './catalog';
 import {
   isLearnInteractiveId,
   learnInteractiveIds,
@@ -16,5 +17,17 @@ describe('learn interactives registry', () => {
 
   it('rejects unknown ids', () => {
     expect(isLearnInteractiveId('not-real')).toBe(false);
+  });
+
+  it('lists every registry id in the public catalog', () => {
+    const catalogIds = learnInteractiveCatalog.map((entry) => entry.id).sort();
+    expect(catalogIds).toEqual([...learnInteractiveIds].sort());
+  });
+
+  it('declares a screenshot for each catalog entry', () => {
+    for (const entry of learnInteractiveCatalog) {
+      expect(entry.screenshot.src).toMatch(/^\/learn\/screenshots\/.+\.(webp|png|jpe?g)$/i);
+      expect(entry.screenshot.alt.length).toBeGreaterThan(0);
+    }
   });
 });

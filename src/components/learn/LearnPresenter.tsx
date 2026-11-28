@@ -21,8 +21,10 @@ import {
 
 import ArrowLeftIcon from 'public/icons/arrow-left.svg';
 import ArrowRightIcon from 'public/icons/arrow-right.svg';
-import TocSVG from 'public/icons/toc.svg';
 
+import LearnMobileOutlineButton from './LearnMobileOutlineButton';
+import LearnMobilePageHeader from './LearnMobilePageHeader';
+import LearnScrollPane from './LearnScrollPane';
 import LearnSlideContent from './LearnSlideContent';
 import { useLearnTopics } from './LearnTopicsContext';
 
@@ -39,6 +41,7 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
   const [index, setIndex] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
   const indexRef = useRef(index);
+  const prevLessonSlugRef = useRef(lesson.slug);
 
   useEffect(() => {
     indexRef.current = index;
@@ -61,11 +64,21 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
   );
 
   useLayoutEffect(() => {
-    const initial = parseSlideHash(window.location.hash);
-    if (initial !== null) {
-      setIndex(clampSlideIndex(initial, slideCount));
+    const lessonChanged = prevLessonSlugRef.current !== lesson.slug;
+    prevLessonSlugRef.current = lesson.slug;
+
+    if (lessonChanged) {
+      setIndex(0);
+      const nextUrl = `${window.location.pathname}${window.location.search}${slideHash(0)}`;
+      if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+      return;
     }
-  }, [slideCount]);
+
+    const initial = parseSlideHash(window.location.hash);
+    setIndex(clampSlideIndex(initial ?? 0, slideCount));
+  }, [lesson.slug, slideCount]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -78,9 +91,7 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
   useEffect(() => {
     const onHashChange = () => {
       const parsed = parseSlideHash(window.location.hash);
-      if (parsed !== null) {
-        setIndex(clampSlideIndex(parsed, slideCount));
-      }
+      setIndex(clampSlideIndex(parsed ?? 0, slideCount));
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -149,43 +160,23 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
     <div
       className="learn-presenter relative flex h-full min-h-0 flex-1 flex-col bg-background"
     >
-      {learnTopics ? (
-        <div
-          className="flex shrink-0 items-center gap-2 border-b border-border-color bg-background-light px-3 py-2 sm:hidden"
-        >
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={learnTopics.openMenu}
-            icon={
-              <TocSVG
-                className="size-5 shrink-0 fill-current"
-                aria-hidden
-              />
-            }
-          >
-            Outline
-          </Button>
-          <p
-            className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-          >
-            {lesson.title}
-          </p>
-        </div>
-      ) : null}
-
-      <div
-        className="relative min-h-0 flex-1 overflow-y-auto"
+      <LearnScrollPane
+        className="min-h-0 flex-1"
       >
+        {learnTopics ? (
+          <LearnMobilePageHeader
+            title={lesson.title}
+            actions={<LearnMobileOutlineButton />}
+          />
+        ) : null}
         <div
-          className="flex min-h-full w-full"
+          className="learn-presenter-slide-stage flex min-h-full w-full flex-1 flex-col"
         >
           <div
             key={index}
             className={clsx(
-              'm-auto flex w-full max-w-6xl min-h-full flex-col px-3 py-6 sm:px-6 sm:py-8',
-              'max-sm:pb-[calc(var(--mobile-nav-offset,4.5rem)+4.75rem)]',
+              'learn-presenter-slide my-auto mx-auto flex w-full max-w-6xl flex-col px-0 py-6 sm:px-6 sm:py-8',
+              'max-sm:pb-[calc(var(--mobile-nav-offset,4.5rem)+5.25rem)]',
               !reduceMotion && 'motion-safe:animate-[learn-slide-in_0.2s_ease-out]',
             )}
           >
@@ -196,7 +187,7 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
             )}
           </div>
         </div>
-      </div>
+      </LearnScrollPane>
 
       <footer
         className={clsx(

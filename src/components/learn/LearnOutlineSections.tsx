@@ -6,9 +6,13 @@ import Link from 'next/link';
 import { routes } from '@/config/routes';
 import { getLearnLessonBySlug } from '@/content/learn';
 import { learnOutline } from '@/content/learn/outline';
+import { slideHash } from '@/lib/learn/navigation';
+
+import LearnInteractivePreviewImage from './LearnInteractivePreviewImage';
 
 type LearnOutlineSectionsProps = {
   activeSlug?: string | null;
+  pathname?: string;
   /** Compact sidebar vs overview in the main pane */
   variant?: 'sidebar' | 'overview';
   onNavigate?: () => void;
@@ -18,6 +22,7 @@ type LearnOutlineSectionsProps = {
 
 export default function LearnOutlineSections({
   activeSlug = null,
+  pathname = '',
   variant = 'sidebar',
   onNavigate,
   onTopicChosen,
@@ -48,10 +53,17 @@ export default function LearnOutlineSections({
             )}
           >
             {section.items.map((item) => {
-              const isLive = Boolean(item.slug);
-              const isActive = isLive && item.slug === activeSlug;
-              const href = item.slug ? `${routes.learn.url}/${item.slug}` : undefined;
-              const summary = item.slug ? getLearnLessonBySlug(item.slug)?.summary : undefined;
+              const isLive = Boolean(item.slug || item.path);
+              const href =
+                item.path
+                ?? (item.slug ? `${routes.learn.url}/${item.slug}${slideHash(0)}` : undefined);
+              const isActive = href
+                ? item.path
+                  ? pathname === item.path || pathname.startsWith(`${item.path}/`)
+                  : item.slug === activeSlug
+                : false;
+              const summary =
+                item.summary ?? (item.slug ? getLearnLessonBySlug(item.slug)?.summary : undefined);
 
               if (href) {
                 return (
@@ -69,7 +81,12 @@ export default function LearnOutlineSections({
                       }}
                       className={clsx(
                         'block rounded-lg transition-colors',
-                        isOverview ? 'border border-border-color bg-background-light px-4 py-3 hover:border-primary/40 hover:bg-background-medium' : 'py-1.5 pr-2 pl-1 text-sm',
+                        isOverview
+                          ? clsx(
+                            'border border-border-color bg-background-light hover:border-primary/40 hover:bg-background-medium',
+                            item.imageSrc ? 'flex gap-3 px-3 py-3 sm:gap-4 sm:px-4 sm:py-4' : 'px-4 py-3',
+                          )
+                          : 'py-1.5 pr-2 pl-1 text-sm',
                         !isOverview && (isActive
                           ? 'bg-primary/15 font-medium text-primary'
                           : 'text-foreground hover:bg-background-medium'),
@@ -77,22 +94,33 @@ export default function LearnOutlineSections({
                       )}
                       aria-current={isActive ? 'page' : undefined}
                     >
-                      <span
-                        className={clsx(
-                          'font-medium text-foreground',
-                          isOverview ? 'text-base sm:text-lg' : 'text-sm',
-                          !isOverview && isActive && 'text-primary',
-                        )}
-                      >
-                        {item.title}
-                      </span>
-                      {isOverview && summary ? (
-                        <p
-                          className="mt-1 text-sm leading-relaxed text-foreground/75"
-                        >
-                          {summary}
-                        </p>
+                      {isOverview && item.imageSrc ? (
+                        <LearnInteractivePreviewImage
+                          src={item.imageSrc}
+                          alt={item.imageAlt ?? item.title}
+                          variant="thumb"
+                        />
                       ) : null}
+                      <div
+                        className={clsx('min-w-0', isOverview && item.imageSrc && 'flex-1')}
+                      >
+                        <span
+                          className={clsx(
+                            'font-medium text-foreground',
+                            isOverview ? 'text-base sm:text-lg' : 'text-sm',
+                            !isOverview && isActive && 'text-primary',
+                          )}
+                        >
+                          {item.title}
+                        </span>
+                        {isOverview && summary ? (
+                          <p
+                            className="mt-1 text-sm leading-relaxed text-foreground/75"
+                          >
+                            {summary}
+                          </p>
+                        ) : null}
+                      </div>
                     </Link>
                   </li>
                 );

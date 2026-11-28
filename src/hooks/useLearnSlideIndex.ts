@@ -1,27 +1,36 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { clampSlideIndex, parseSlideHash } from '@/lib/learn/navigation';
 
+function slideIndexFromHash(slideCount: number): number {
+  const parsed = parseSlideHash(window.location.hash);
+  return clampSlideIndex(parsed ?? 0, slideCount);
+}
+
 /** Keeps slide index in sync with `#slide-N` on the current URL. */
-export function useLearnSlideIndex(slideCount: number): number {
+export function useLearnSlideIndex(slideCount: number, lessonSlug: string | null = null): number {
   const [index, setIndex] = useState(0);
+  const prevSlugRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    const initial = parseSlideHash(window.location.hash);
-    if (initial !== null) {
-      setIndex(clampSlideIndex(initial, slideCount));
+    const slugChanged =
+      lessonSlug !== null
+      && prevSlugRef.current !== null
+      && prevSlugRef.current !== lessonSlug;
+    prevSlugRef.current = lessonSlug;
+
+    if (slugChanged) {
+      setIndex(0);
+      return;
     }
-  }, [slideCount]);
+
+    setIndex(slideIndexFromHash(slideCount));
+  }, [lessonSlug, slideCount]);
 
   useEffect(() => {
-    const sync = () => {
-      const parsed = parseSlideHash(window.location.hash);
-      if (parsed !== null) {
-        setIndex(clampSlideIndex(parsed, slideCount));
-      }
-    };
+    const sync = () => setIndex(slideIndexFromHash(slideCount));
     window.addEventListener('hashchange', sync);
     window.addEventListener('popstate', sync);
     return () => {
