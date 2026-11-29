@@ -28,7 +28,11 @@ export function PhotoStageIdleRevealProvider({
   chromeRouteKey?: string;
   children: ReactNode;
 }) {
-  const chrome = useIdleReveal(targetRef, chromeRouteKey ?? routeKey, { touchRoutePhase: 'hidden' });
+  const chrome = useIdleReveal(targetRef, chromeRouteKey ?? routeKey, {
+    // First land shows back / full screen. A stable chromeRouteKey prevents a
+    // flash on every filmstrip photo; hover and tap still bring it back.
+    touchRoutePhase: 'prominent',
+  });
   const tags = useIdleReveal(targetRef, routeKey, {
     touchRoutePhase: 'prominent',
     prominentMs: TOUCH_TAG_PROMINENT_MS,

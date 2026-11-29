@@ -12,7 +12,7 @@ import { slideHash } from '@/lib/learn/navigation';
 import ArrowLeftIcon from 'public/icons/arrow-left.svg';
 
 type LearnLessonSlidesSidebarProps = {
-  /** Lesson whose pages are shown — kept even while the panel animates closed. */
+  /** Lesson whose pages are shown. Kept even while the panel animates closed. */
   slug: string;
   open: boolean;
   onBack: () => void;
@@ -27,7 +27,7 @@ export default function LearnLessonSlidesSidebar({
 }: LearnLessonSlidesSidebarProps) {
   const lesson = getLearnLessonBySlug(slug);
   const slideCount = lesson?.slides.length ?? 0;
-  const activeIndex = useLearnSlideIndex(slideCount);
+  const activeIndex = useLearnSlideIndex(slideCount, slug);
 
   if (!lesson || slideCount === 0) {
     return null;

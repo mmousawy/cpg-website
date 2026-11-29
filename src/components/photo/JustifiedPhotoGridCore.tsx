@@ -268,7 +268,6 @@ function PhotoRows({
         <div
           style={firstRowConstrained ? {
             maxWidth: firstRow.width,
-            marginInline: 'auto',
           } : undefined}
         >
           {header}
@@ -285,7 +284,6 @@ function PhotoRows({
           <div
             key={rowIndex}
             className={`flex last:mb-0 ${gapClass}`}
-            style={isConstrained ? { justifyContent: 'center' } : undefined}
           >
             {row.items.map((item) => {
               const photo = photoMap.get(item.photo.id);

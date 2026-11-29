@@ -17,9 +17,18 @@ const STICKY_PAGE_HEADING_SIZE_VAR = '--sticky-page-heading-size';
 type StickyScrollHeaderProps = {
   children: React.ReactNode;
   className?: string;
+  /**
+   * When learn (or other nested panes) scroll inside their own overflow region,
+   * pass that element so collapse/reveal tracks the real scroll position.
+   */
+  scrollRoot?: HTMLElement | null;
 };
 
-export default function StickyScrollHeader({ children, className }: StickyScrollHeaderProps) {
+export default function StickyScrollHeader({
+  children,
+  className,
+  scrollRoot,
+}: StickyScrollHeaderProps) {
   const innerRef = useRef<HTMLDivElement>(null);
   const heightRef = useRef(0);
 
@@ -32,7 +41,14 @@ export default function StickyScrollHeader({ children, className }: StickyScroll
     let lastInset = '';
     let borderSettled = true;
     let hiddenPx = 0;
-    let lastScrollY = getScrollTop();
+    let lastScrollY = 0;
+
+    const readScrollTop = () => {
+      if (scrollRoot) {
+        return Math.max(0, scrollRoot.scrollTop);
+      }
+      return Math.max(0, getScrollTop());
+    };
 
     const setInset = (px: number) => {
       const next = `${px}px`;
@@ -63,7 +79,7 @@ export default function StickyScrollHeader({ children, className }: StickyScroll
 
       root.style.setProperty(STICKY_PAGE_HEADING_SIZE_VAR, `${height}px`);
 
-      const scrollY = Math.max(0, getScrollTop());
+      const scrollY = readScrollTop();
       const delta = scrollY - lastScrollY;
       lastScrollY = scrollY;
 
@@ -101,9 +117,17 @@ export default function StickyScrollHeader({ children, className }: StickyScroll
     const resizeObserver = new ResizeObserver(updateHeight);
     resizeObserver.observe(inner);
 
-    if (mediaQuery.matches) updateHeight();
+    if (mediaQuery.matches) {
+      updateHeight();
+      lastScrollY = readScrollTop();
+    }
 
-    const unsubscribeScroll = subscribeScrollContainer(applyChrome);
+    const unsubscribeScroll = scrollRoot
+      ? (() => {
+        scrollRoot.addEventListener('scroll', applyChrome, { passive: true });
+        return () => scrollRoot.removeEventListener('scroll', applyChrome);
+      })()
+      : subscribeScrollContainer(applyChrome);
     window.addEventListener('resize', updateHeight, { passive: true });
     mediaQuery.addEventListener('change', updateHeight);
 
@@ -116,7 +140,7 @@ export default function StickyScrollHeader({ children, className }: StickyScroll
       root.style.setProperty(STICKY_PAGE_HEADING_HEIGHT_VAR, '0px');
       root.style.setProperty(STICKY_PAGE_HEADING_SIZE_VAR, '0px');
     };
-  }, []);
+  }, [scrollRoot]);
 
   return (
     <>

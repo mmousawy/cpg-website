@@ -34,7 +34,7 @@ export default function LearnMobileOutlineSheet({
 }: LearnMobileOutlineSheetProps) {
   const lesson = lessonSlug ? getLearnLessonBySlug(lessonSlug) : undefined;
   const slideCount = lesson?.slides.length ?? 0;
-  const activeIndex = useLearnSlideIndex(slideCount);
+  const activeIndex = useLearnSlideIndex(slideCount, lessonSlug);
   const showingPages = view === 'pages' && lesson != null && slideCount > 0;
 
   const goToSlide = (index: number) => {

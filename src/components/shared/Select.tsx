@@ -1,7 +1,7 @@
 'use client';
 
 import { modalPopoverZClassName, pageFloatingZClassName } from '@/components/layout/mobileChrome';
-import { PORTAL_OVERLAY_ATTR } from '@/lib/focusTrapPortals';
+import { getOverlayPortalRoot, PORTAL_OVERLAY_ATTR } from '@/lib/focusTrapPortals';
 import clsx from 'clsx';
 import {
   forwardRef,
@@ -147,7 +147,7 @@ const Select = forwardRef<HTMLButtonElement, SelectProps>(
               : selectedIndex;
         setHighlightedIndex(nextIndex);
         setAboveModal(Boolean(triggerRef.current?.closest('dialog')));
-        setPortalRoot(document.body);
+        setPortalRoot(getOverlayPortalRoot(triggerRef.current) ?? document.body);
         setOpen(true);
       },
       [disabled, options, value],

@@ -5,6 +5,8 @@ export const emailTemplateLoaders: Record<string, () => Promise<EmailModule>> = 
   'account-deletion': () => import('@/emails/account-deletion') as unknown as Promise<EmailModule>,
   'admin-suspension-deletion-scheduled': () =>
     import('@/emails/admin-suspension-deletion-scheduled') as unknown as Promise<EmailModule>,
+  'admin-unsuspension': () =>
+    import('@/emails/admin-unsuspension') as unknown as Promise<EmailModule>,
   'attendee-message': () => import('@/emails/attendee-message') as unknown as Promise<EmailModule>,
   'attendee-reminder': () => import('@/emails/attendee-reminder') as unknown as Promise<EmailModule>,
   'cancel': () => import('@/emails/cancel') as unknown as Promise<EmailModule>,

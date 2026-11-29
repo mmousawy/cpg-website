@@ -884,12 +884,33 @@ html.learn-page .learn-shell {
   html.learn-page .app-shell-main {
     padding-bottom: 0;
   }
+
+  /* Learn scrolls inside `.learn-scroll-pane`, not `#main-content` (so sticky titles work). */
+  html.learn-page.mobile-pinned-shell .app-shell-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    height: 0;
+    min-height: 0;
+    overflow: hidden;
+    overflow-y: hidden;
+  }
 }
 
 @media (min-width: 640px) {
   html.learn-page .learn-shell {
     min-height: 0;
   }
+}
+
+.learn-scroll-pane {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Lesson slides: stage fills the scroll pane below the mobile title (flex child). */
+.learn-presenter .learn-presenter-slide-stage {
+  flex: 1 1 auto;
 }
 
 /* Canon manual diagrams (camera anatomy) — inline SVG uses these custom properties */

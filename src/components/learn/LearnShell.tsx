@@ -35,7 +35,7 @@ export default function LearnShell({ children }: LearnShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileView, setMobileView] = useState<LearnMobileOutlineView>('topics');
 
-  /** Lesson shown in the overlay — set on topic click, before the page finishes loading. */
+  /** Lesson shown in the overlay. Set on topic click, before the page finishes loading. */
   const [panelSlug, setPanelSlug] = useState<string | null>(activeLessonSlug);
   const [lessonPanelOpen, setLessonPanelOpen] = useState(() => Boolean(activeLessonSlug));
   const openFrameRef = useRef(0);
@@ -146,7 +146,7 @@ export default function LearnShell({ children }: LearnShellProps) {
         </div>
 
         <div
-          className="relative z-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          className="relative z-0 flex min-h-0 min-w-0 flex-1 flex-col sm:overflow-hidden"
         >
           {children}
         </div>

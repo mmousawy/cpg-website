@@ -24,6 +24,7 @@ export default function LearnSidebar({ className, onNavigate, onTopicChosen }: L
     >
       <LearnOutlineSections
         activeSlug={activeSlug}
+        pathname={pathname}
         variant="sidebar"
         onNavigate={onNavigate}
         onTopicChosen={onTopicChosen}

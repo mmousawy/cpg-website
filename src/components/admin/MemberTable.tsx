@@ -4,6 +4,7 @@ import Avatar from '@/components/auth/Avatar';
 import Button from '@/components/shared/Button';
 import LoadingSpinner from '@/components/shared/LoadingSpinner';
 import Select from '@/components/shared/Select';
+import Tooltip from '@/components/shared/Tooltip';
 import type { AdminMember, AdminMemberStatusFilter } from '@/types/adminMember';
 import {
   createColumnHelper,
@@ -21,7 +22,10 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { useMemo, type ReactNode } from 'react';
 
+import CheckCircleSVG from 'public/icons/check-circle.svg';
 import GavelSVG from 'public/icons/gavel.svg';
+import ImageFrameSVG from 'public/icons/image-frame.svg';
+import LinkSVG from 'public/icons/link.svg';
 import TrashMiniSVG from 'public/icons/trash-mini.svg';
 import UndoSVG from 'public/icons/undo.svg';
 
@@ -62,6 +66,9 @@ interface MemberTableProps {
   onUnsuspend: (member: AdminMember) => void;
   onDelete: (member: AdminMember) => void;
   onCancelDeletion: (member: AdminMember) => void;
+  onPublish: (member: AdminMember) => void;
+  onRemoveLinks: (member: AdminMember) => void;
+  onRemoveBanner: (member: AdminMember) => void;
   actionLoading: string | null;
 }
 
@@ -137,6 +144,17 @@ function truncate(text: string, max = 80) {
 
 function hrefFor(url: string) {
   return /^https?:\/\//i.test(url) ? url : `https://${url}`;
+}
+
+function memberHasProfileLinks(member: AdminMember) {
+  const socials = parseSocialLinks(member.social_links);
+  return Boolean(member.website?.trim())
+    || socials.length > 0
+    || /\bhttps?:\/\//i.test(member.bio ?? '');
+}
+
+function memberHasBanner(member: AdminMember) {
+  return Boolean(member.banner_url?.trim());
 }
 
 function parseSocialLinks(raw: unknown): { label: string; url: string }[] {
@@ -408,7 +426,7 @@ function ActionIconButton({
   disabledReason?: string;
   disabled?: boolean;
   onClick: () => void;
-  tone: 'suspend' | 'unsuspend' | 'delete' | 'cancel';
+  tone: 'suspend' | 'unsuspend' | 'delete' | 'cancel' | 'publish';
   showLabel?: boolean;
   icon: ReactNode;
 }) {
@@ -418,15 +436,15 @@ function ActionIconButton({
     unsuspend: 'text-amber-600 hover:bg-amber-500/15 hover:text-amber-600',
     delete: 'text-red-500 hover:bg-red-500/15 hover:text-red-500',
     cancel: 'text-amber-600 hover:bg-amber-500/15 hover:text-amber-600',
+    publish: 'text-green-500 hover:bg-green-500/15 hover:text-green-500',
   }[tone];
 
-  return (
+  const button = (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       aria-label={tooltip}
-      title={tooltip}
       className={clsx(
         'inline-flex items-center justify-center rounded-lg transition-colors disabled:opacity-50',
         showLabel ? 'gap-1.5 px-3 py-1.5 text-xs font-medium' : 'size-8',
@@ -443,6 +461,23 @@ function ActionIconButton({
       )}
     </button>
   );
+
+  if (showLabel) {
+    return button;
+  }
+
+  return (
+    <Tooltip
+      content={tooltip}
+      position="top"
+    >
+      <span
+        className="inline-flex"
+      >
+        {button}
+      </span>
+    </Tooltip>
+  );
 }
 
 function ActionsCell({
@@ -452,6 +487,9 @@ function ActionsCell({
   onUnsuspend,
   onDelete,
   onCancelDeletion,
+  onPublish,
+  onRemoveLinks,
+  onRemoveBanner,
   className,
   showLabels = false,
 }: {
@@ -461,15 +499,50 @@ function ActionsCell({
   onUnsuspend: (member: AdminMember) => void;
   onDelete: (member: AdminMember) => void;
   onCancelDeletion: (member: AdminMember) => void;
+  onPublish: (member: AdminMember) => void;
+  onRemoveLinks: (member: AdminMember) => void;
+  onRemoveBanner: (member: AdminMember) => void;
   className?: string;
   showLabels?: boolean;
 }) {
   const busy = actionLoading === member.id;
+  const showRemoveLinks = memberHasProfileLinks(member);
+  const showRemoveBanner = memberHasBanner(member);
 
   return (
     <div
       className={clsx('flex items-center gap-1', className ?? 'justify-end')}
     >
+      {showRemoveLinks && (
+        <ActionIconButton
+          label="Remove profile links"
+          disabled={busy}
+          onClick={() => onRemoveLinks(member)}
+          tone="delete"
+          showLabel={showLabels}
+          icon={(
+            <LinkSVG
+              className="size-4 fill-current"
+              aria-hidden
+            />
+          )}
+        />
+      )}
+      {showRemoveBanner && (
+        <ActionIconButton
+          label="Remove profile banner"
+          disabled={busy}
+          onClick={() => onRemoveBanner(member)}
+          tone="delete"
+          showLabel={showLabels}
+          icon={(
+            <ImageFrameSVG
+              className="size-4 fill-current"
+              aria-hidden
+            />
+          )}
+        />
+      )}
       {member.deletion_scheduled_at ? (
         <ActionIconButton
           label="Cancel deletion"
@@ -501,20 +574,37 @@ function ActionsCell({
               )}
             />
           ) : (
-            <ActionIconButton
-              label="Suspend"
-              disabledReason={member.is_admin ? 'Cannot suspend admins' : undefined}
-              disabled={busy || member.is_admin === true}
-              onClick={() => onSuspend(member)}
-              tone="suspend"
-              showLabel={showLabels}
-              icon={(
-                <GavelSVG
-                  className="size-4 fill-current"
-                  aria-hidden
+            <>
+              {member.under_review_at && (
+                <ActionIconButton
+                  label="Publish profile"
+                  disabled={busy}
+                  onClick={() => onPublish(member)}
+                  tone="publish"
+                  showLabel={showLabels}
+                  icon={(
+                    <CheckCircleSVG
+                      className="size-4 fill-current"
+                      aria-hidden
+                    />
+                  )}
                 />
               )}
-            />
+              <ActionIconButton
+                label="Suspend"
+                disabledReason={member.is_admin ? 'Cannot suspend admins' : undefined}
+                disabled={busy || member.is_admin === true}
+                onClick={() => onSuspend(member)}
+                tone="suspend"
+                showLabel={showLabels}
+                icon={(
+                  <GavelSVG
+                    className="size-4 fill-current"
+                    aria-hidden
+                  />
+                )}
+              />
+            </>
           )}
           <ActionIconButton
             label="Delete"
@@ -543,6 +633,9 @@ function MemberCard({
   onUnsuspend,
   onDelete,
   onCancelDeletion,
+  onPublish,
+  onRemoveLinks,
+  onRemoveBanner,
 }: {
   member: AdminMember;
   actionLoading: string | null;
@@ -550,6 +643,9 @@ function MemberCard({
   onUnsuspend: (member: AdminMember) => void;
   onDelete: (member: AdminMember) => void;
   onCancelDeletion: (member: AdminMember) => void;
+  onPublish: (member: AdminMember) => void;
+  onRemoveLinks: (member: AdminMember) => void;
+  onRemoveBanner: (member: AdminMember) => void;
 }) {
   const socials = parseSocialLinks(member.social_links);
   const signal = member.signup_signal;
@@ -685,6 +781,9 @@ function MemberCard({
           onUnsuspend={onUnsuspend}
           onDelete={onDelete}
           onCancelDeletion={onCancelDeletion}
+          onPublish={onPublish}
+          onRemoveLinks={onRemoveLinks}
+          onRemoveBanner={onRemoveBanner}
           showLabels
         />
       </div>
@@ -701,6 +800,9 @@ export default function MemberTable({
   onUnsuspend,
   onDelete,
   onCancelDeletion,
+  onPublish,
+  onRemoveLinks,
+  onRemoveBanner,
   actionLoading,
 }: MemberTableProps) {
   const data = useMemo(
@@ -867,11 +969,14 @@ export default function MemberTable({
             onUnsuspend={onUnsuspend}
             onDelete={onDelete}
             onCancelDeletion={onCancelDeletion}
+            onPublish={onPublish}
+            onRemoveLinks={onRemoveLinks}
+            onRemoveBanner={onRemoveBanner}
           />
         ),
       }),
     ]),
-    [actionLoading, onCancelDeletion, onDelete, onSuspend, onUnsuspend],
+    [actionLoading, onCancelDeletion, onDelete, onPublish, onRemoveBanner, onRemoveLinks, onSuspend, onUnsuspend],
   );
 
   const table = useTable({
@@ -943,6 +1048,9 @@ export default function MemberTable({
                 onUnsuspend={onUnsuspend}
                 onDelete={onDelete}
                 onCancelDeletion={onCancelDeletion}
+                onPublish={onPublish}
+                onRemoveLinks={onRemoveLinks}
+                onRemoveBanner={onRemoveBanner}
               />
             ))}
           </div>

@@ -44,11 +44,9 @@ export default function AdminMembersPage() {
   const [filter, setFilter] = useState<AdminMemberStatusFilter>('all');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
-    type: 'suspend' | 'delete' | 'unsuspend' | 'cancel-deletion';
+    type: 'suspend' | 'delete' | 'unsuspend' | 'cancel-deletion' | 'publish' | 'remove-links' | 'remove-banner';
     member: AdminMember;
   } | null>(null);
-  const [suspendReason, setSuspendReason] = useState('');
-
   const fetchMembers = useCallback(async () => {
     setError(null);
     try {
@@ -67,7 +65,11 @@ export default function AdminMembersPage() {
     })();
   }, [fetchMembers]);
 
-  const handleAction = async (action: 'suspend' | 'unsuspend' | 'delete' | 'cancel-deletion', member: AdminMember) => {
+  const handleAction = async (
+    action: 'suspend' | 'unsuspend' | 'delete' | 'cancel-deletion' | 'publish' | 'remove-links' | 'remove-banner',
+    member: AdminMember,
+    suspendReason = '',
+  ) => {
     setActionLoading(member.id);
 
     try {
@@ -113,7 +115,6 @@ export default function AdminMembersPage() {
 
       await fetchMembers();
       setConfirmDialog(null);
-      setSuspendReason('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
@@ -164,20 +165,19 @@ export default function AdminMembersPage() {
           onUnsuspend={(member) => setConfirmDialog({ type: 'unsuspend', member })}
           onDelete={(member) => setConfirmDialog({ type: 'delete', member })}
           onCancelDeletion={(member) => setConfirmDialog({ type: 'cancel-deletion', member })}
+          onPublish={(member) => setConfirmDialog({ type: 'publish', member })}
+          onRemoveLinks={(member) => setConfirmDialog({ type: 'remove-links', member })}
+          onRemoveBanner={(member) => setConfirmDialog({ type: 'remove-banner', member })}
           actionLoading={actionLoading}
         />
 
         {confirmDialog && (
           <MemberConfirmDialog
+            key={`${confirmDialog.type}-${confirmDialog.member.id}`}
             type={confirmDialog.type}
             member={confirmDialog.member}
-            suspendReason={suspendReason}
-            onSuspendReasonChange={setSuspendReason}
-            onConfirm={() => handleAction(confirmDialog.type, confirmDialog.member)}
-            onCancel={() => {
-              setConfirmDialog(null);
-              setSuspendReason('');
-            }}
+            onConfirm={(reason) => handleAction(confirmDialog.type, confirmDialog.member, reason)}
+            onCancel={() => setConfirmDialog(null)}
             isLoading={actionLoading === confirmDialog.member.id}
           />
         )}

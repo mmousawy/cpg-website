@@ -10,6 +10,7 @@ export type AdminMemberProfile = Pick<
   | 'full_name'
   | 'nickname'
   | 'avatar_url'
+  | 'banner_url'
   | 'is_admin'
   | 'created_at'
   | 'last_logged_in'

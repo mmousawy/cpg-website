@@ -47,6 +47,7 @@ export default function PhotoStageWithBack({
           <PhotoStageIdleRevealProvider
             targetRef={idleTargetRef}
             routeKey={pathname}
+            chromeRouteKey={idleRevealRouteKey}
           >
             <PhotoPageFixedStageChrome />
             <div
