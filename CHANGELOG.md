@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.50.1](https://github.com/mmousawy/cpg-website/compare/v1.50.0...v1.50.1) (2026-11-29)
+
+
+### 🐛 Bug Fixes
+
+* enhance Learn components with improved functionality and styles ([5551662](https://github.com/mmousawy/cpg-website/commit/55516629708e5727ac6c0d12af84fc0fc683f185))
+* implement two-group lens calculations and enhance interactive components ([55c0447](https://github.com/mmousawy/cpg-website/commit/55c0447a39b7a0237ddf92d2566ea57432153823))
+* improve photo component interactions and performance ([f90fb82](https://github.com/mmousawy/cpg-website/commit/f90fb826c3d388d99a74199bfea0dd3cfc803011))
+
+
+### 🔧 Maintenance
+
+* enhance admin member management with new actions ([44b34eb](https://github.com/mmousawy/cpg-website/commit/44b34ebfab9f9bdc903d8029b917d1226db5641d))
+
 ## [1.50.0](https://github.com/mmousawy/cpg-website/compare/v1.49.4...v1.50.0) (2026-11-21)
 
 
