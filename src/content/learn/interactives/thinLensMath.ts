@@ -704,3 +704,248 @@ export function focusState(
   if (Math.abs(focusError) <= tolerance) return 'in-focus';
   return focusError > 0 ? 'behind' : 'in-front';
 }
+
+/**
+ * Mild converging front group. Short enough that a normal subject is outside
+ * its focal length, long enough that the bundle does not meet before the rear glass.
+ */
+export const ZOOM_FRONT_FOCAL_LENGTH = 140;
+/** Rear group. Brings the still-converging bundle to a focus behind itself. */
+export const ZOOM_REAR_FOCAL_LENGTH = 28;
+/** Closest the element centers may sit, so the drawn lenses do not overlap. */
+export const ZOOM_MIN_SEPARATION = 30;
+
+function combinedFocalLengthForSeparation(separation: number): number {
+  const f1 = ZOOM_FRONT_FOCAL_LENGTH;
+  const f2 = ZOOM_REAR_FOCAL_LENGTH;
+  const inv = 1 / f1 + 1 / f2 - separation / (f1 * f2);
+  return 1 / inv;
+}
+
+/** Slider ends: wide end keeps the glasses apart, long end keeps the focus behind the rear glass. */
+export function zoomFocalLengthLimits(): { min: number; max: number } {
+  const maxSeparation = ZOOM_FRONT_FOCAL_LENGTH - 40;
+  return {
+    min: Math.ceil(combinedFocalLengthForSeparation(ZOOM_MIN_SEPARATION)),
+    max: Math.floor(combinedFocalLengthForSeparation(maxSeparation)),
+  };
+}
+
+/** Gap between the two elements for a target combined focal length. */
+export function zoomGroupSeparation(combinedFocalLength: number): number {
+  const f1 = ZOOM_FRONT_FOCAL_LENGTH;
+  const f2 = ZOOM_REAR_FOCAL_LENGTH;
+  return f1 * f2 * (1 / f1 + 1 / f2 - 1 / combinedFocalLength);
+}
+
+function signedImageDistance(
+  focalLength: number,
+  objectDistance: number,
+): number | null {
+  if (!Number.isFinite(objectDistance) || Math.abs(objectDistance) < EPS) return null;
+  const inv = 1 / focalLength - 1 / objectDistance;
+  if (!Number.isFinite(inv) || Math.abs(inv) < EPS) return null;
+  return 1 / inv;
+}
+
+/** Where axis-parallel rays meet, measured to the right of the rear element. */
+export function rearFocalDistance(separation: number): number {
+  const y = 1;
+  const slope1 = -y / ZOOM_FRONT_FOCAL_LENGTH;
+  const y2 = y + slope1 * separation;
+  const slope2 = slope1 - y2 / ZOOM_REAR_FOCAL_LENGTH;
+  if (Math.abs(slope2) < EPS) return Number.POSITIVE_INFINITY;
+  return -y2 / slope2;
+}
+
+export type TwoGroupImage = {
+  separation: number;
+  imageDistanceFromRear: number | null;
+  imageHeight: number | null;
+  magnification: number | null;
+  virtual: boolean;
+  /** Rear focal point, to the right of the rear element when positive. */
+  rearFocalDistance: number;
+  /** Front focal point, to the left of the front element when positive. */
+  frontFocalDistance: number;
+  focusError: number | null;
+};
+
+/** Successive imaging through the front glass, then the rear glass. */
+export function evaluateTwoGroupZoom(params: {
+  separation: number;
+  objectDistanceFromFront: number;
+  objectHeight: number;
+  rearToSensor: number;
+}): TwoGroupImage {
+  const f1 = ZOOM_FRONT_FOCAL_LENGTH;
+  const f2 = ZOOM_REAR_FOCAL_LENGTH;
+  const separation = params.separation;
+  const combinedFocalLength = combinedFocalLengthForSeparation(separation);
+  const rearFocus = rearFocalDistance(separation);
+  const frontFocus = combinedFocalLength * (1 - separation / f2);
+  const empty: TwoGroupImage = {
+    separation,
+    imageDistanceFromRear: null,
+    imageHeight: null,
+    magnification: null,
+    virtual: false,
+    rearFocalDistance: rearFocus,
+    frontFocalDistance: frontFocus,
+    focusError: null,
+  };
+  const do1 = params.objectDistanceFromFront;
+  if (do1 <= EPS) return empty;
+  const di1 = signedImageDistance(f1, do1);
+  if (di1 === null) return empty;
+  const do2 = separation - di1;
+  const di2 = signedImageDistance(f2, do2);
+  if (di2 === null) return empty;
+  const magnification = (-di1 / do1) * (-di2 / do2);
+  return {
+    separation,
+    imageDistanceFromRear: di2,
+    imageHeight: magnification * params.objectHeight,
+    magnification,
+    virtual: di2 < 0,
+    rearFocalDistance: rearFocus,
+    frontFocalDistance: frontFocus,
+    focusError: di2 - params.rearToSensor,
+  };
+}
+
+function travelUntil(
+  y: number,
+  slope: number,
+  maxDistance: number,
+  barrelHalfHeight: number,
+): { distance: number; y: number; hitWall: boolean } {
+  let distance = maxDistance;
+  let hitWall = false;
+  if (
+    barrelHalfHeight > 0
+    && Math.abs(slope) > EPS
+    && Math.abs(y) < barrelHalfHeight - EPS
+  ) {
+    const wallY = Math.sign(slope) * barrelHalfHeight;
+    const tWall = (wallY - y) / slope;
+    if (tWall > EPS && tWall < distance) {
+      distance = tWall;
+      hitWall = true;
+    }
+  }
+  return { distance, y: y + slope * distance, hitWall };
+}
+
+/**
+ * Fan through two elements. Each surface bends with its own power.
+ * Rays that miss the iris stop on the blades between the two elements,
+ * unless they leave the tube first.
+ */
+export function buildTwoGroupFanRays(params: {
+  objectX: number;
+  emitCenterY: number;
+  emitRadius: number;
+  frontX: number;
+  rearX: number;
+  /** Iris plane between the elements. Stays with the barrel, not the focusing group. */
+  apertureX: number;
+  apertureHalfHeight: number;
+  lensHalfHeight: number;
+  barrelHalfHeight: number;
+  drawEndX: number;
+}): FanRayPath[] {
+  const {
+    objectX,
+    emitCenterY,
+    emitRadius,
+    frontX,
+    rearX,
+    apertureX,
+    apertureHalfHeight,
+    lensHalfHeight,
+    barrelHalfHeight,
+    drawEndX,
+  } = params;
+  const span = lensStrikeAngles(objectX, emitCenterY, frontX, lensHalfHeight);
+  if (span === null || rearX <= frontX + EPS) return [];
+
+  const spanWidth = span.max - span.min;
+  const count: number = FAN_VISIBLE_RAYS;
+  const inset = spanWidth * 0.004;
+  const gap = rearX - frontX;
+  const rimEmit = emitRadius > EPS;
+  const rays: FanRayPath[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const t = count === 1 ? 0.5 : i / (count - 1);
+    const angle = span.min + inset + t * (spanWidth - 2 * inset);
+    const dirX = Math.cos(angle);
+    const dirY = Math.sin(angle);
+    const origin: LensPoint = rimEmit
+      ? {
+        x: objectX + emitRadius * dirX,
+        y: emitCenterY + emitRadius * dirY,
+      }
+      : { x: objectX, y: emitCenterY };
+    if (!(origin.x < frontX - EPS && dirX > EPS)) continue;
+
+    const yFront = origin.y + (dirY / dirX) * (frontX - origin.x);
+    if (Math.abs(yFront) > lensHalfHeight + EPS) continue;
+    const frontPt = { x: frontX, y: yFront };
+    const slopeAfterFront = dirY / dirX - yFront / ZOOM_FRONT_FOCAL_LENGTH;
+    const irisDistance = Math.min(
+      Math.max(apertureX - frontX, EPS),
+      gap - EPS,
+    );
+    const toIris = travelUntil(yFront, slopeAfterFront, irisDistance, barrelHalfHeight);
+    const irisPt = { x: frontX + toIris.distance, y: toIris.y };
+    if (toIris.hitWall || Math.abs(toIris.y) > apertureHalfHeight + EPS) {
+      rays.push({
+        solid: [origin, frontPt, irisPt],
+        dashed: [],
+        transmits: false,
+        hitsLens: true,
+      });
+      continue;
+    }
+
+    const toRear = travelUntil(
+      toIris.y,
+      slopeAfterFront,
+      rearX - irisPt.x,
+      barrelHalfHeight,
+    );
+    const yRear = toRear.y;
+    const rearApproach = { x: irisPt.x + toRear.distance, y: yRear };
+    if (toRear.hitWall || Math.abs(yRear) > lensHalfHeight + EPS) {
+      rays.push({
+        solid: [origin, frontPt, irisPt, rearApproach],
+        dashed: [],
+        transmits: false,
+        hitsLens: true,
+      });
+      continue;
+    }
+
+    const rearPt = { x: rearX, y: yRear };
+    const slopeAfterRear = slopeAfterFront - yRear / ZOOM_REAR_FOCAL_LENGTH;
+    rays.push({
+      solid: [
+        origin,
+        frontPt,
+        irisPt,
+        rearPt,
+        {
+          x: drawEndX,
+          y: yRear + slopeAfterRear * (drawEndX - rearX),
+        },
+      ],
+      dashed: [],
+      transmits: true,
+      hitsLens: true,
+    });
+  }
+
+  return rays;
+}

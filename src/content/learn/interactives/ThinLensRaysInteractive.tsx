@@ -1,6 +1,5 @@
 'use client';
 
-import clsx from 'clsx';
 import {
   useCallback,
   useEffect,
@@ -13,17 +12,17 @@ import {
 
 import {
   APERTURE_PLANE_OFFSET,
-  buildConvexLensRays,
-  evaluateThinLens,
+  buildTwoGroupFanRays,
+  evaluateTwoGroupZoom,
   focusState,
-  minimumObjectDistance,
   rayDisplayPath,
+  zoomFocalLengthLimits,
+  zoomGroupSeparation,
   type ConvexLensRays,
   type LensPoint,
 } from './thinLensMath';
 
 const AXIS_Y = 160;
-const MIN_GAP = 32;
 const VIEW_WIDTH = 720;
 const VIEW_HEIGHT = 320;
 const VIEW_ZOOM_MIN = 0.3;
@@ -58,10 +57,13 @@ function lensApertureHalfHeightForIndex(index: number) {
   const t = index / Math.max(APERTURE_F_STOPS.length - 1, 1);
   return LENS_ELEMENT_RY - t * (LENS_ELEMENT_RY - LENS_APERTURE_HALF_MIN);
 }
-/** Front-group focus travel when the barrel trombones (optical zoom is focal length). */
-const BARREL_EXTENSION_MAX = 200;
-/** Lens-to-sensor depth with the barrel fully retracted. */
-const SENSOR_TO_LENS_RETRACTED = 84;
+/** Rear element to sensor before the focus ring is turned. */
+const REAR_TO_SENSOR_REST = 60;
+/** How close the rear element may sit to the sensor. */
+const REAR_TO_SENSOR_MIN = 12;
+/** Focus ring travel. Moves only the rear element, inside the barrel. */
+const FOCUS_TRAVEL_MAX = REAR_TO_SENSOR_REST - REAR_TO_SENSOR_MIN;
+const FOCAL_LENGTH_LIMITS = zoomFocalLengthLimits();
 const CAMERA_BACK_OVERHANG = 22;
 
 function cameraAxisSvgY(cameraWorldY: number) {
@@ -166,13 +168,21 @@ export default function ThinLensRaysInteractive() {
   const apertureFNumber = APERTURE_F_STOPS[apertureIndex] ?? APERTURE_F_STOPS[0];
   const [objectWorldX, setObjectWorldX] = useState(80);
   const [objectWorldY, setObjectWorldY] = useState(18);
-  const [focalLength, setFocalLength] = useState(50);
-  const [barrelExtension, setBarrelExtension] = useState(0);
+  const [focalLength, setFocalLength] = useState(FOCAL_LENGTH_LIMITS.min);
+  const [focusTravel, setFocusTravel] = useState(0);
   const [cameraWorldY, setCameraWorldY] = useState(0);
   const [viewPanX, setViewPanX] = useState(0);
   const [viewPanY, setViewPanY] = useState(0);
   const [viewScale, setViewScale] = useState(1);
   const [sensorWorldX, setSensorWorldX] = useState(380);
+
+  useEffect(() => {
+    setFocalLength((current) => clamp(
+      current,
+      FOCAL_LENGTH_LIMITS.min,
+      FOCAL_LENGTH_LIMITS.max,
+    ));
+  }, []);
 
   const objectHeightRelative = objectWorldY - cameraWorldY;
   /** Lens equation uses the sprite center, not the canopy tip. */
@@ -180,87 +190,82 @@ export default function ThinLensRaysInteractive() {
   const viewBoxW = VIEW_WIDTH / viewScale;
   const viewBoxH = VIEW_HEIGHT / viewScale;
 
-  /** Front group + glass move together; barrel travel changes lens–sensor depth (focus), not f. */
-  const opticalLensX = sensorWorldX - SENSOR_TO_LENS_RETRACTED - barrelExtension;
-  const sensorDistance = SENSOR_TO_LENS_RETRACTED + barrelExtension;
-  /** Glass at the front lip of the barrel tube. */
-  const barrelFrontX = opticalLensX - LENS_ELEMENT_RX;
-  const barrelLength = sensorWorldX - barrelFrontX;
-  const objectDistance = opticalLensX - objectWorldX;
+  const zoomSeparation = zoomGroupSeparation(focalLength);
+  const frontLensX = sensorWorldX - REAR_TO_SENSOR_REST - zoomSeparation;
+  const focusShift = Math.min(focusTravel, REAR_TO_SENSOR_REST - REAR_TO_SENSOR_MIN);
+  const separation = zoomSeparation + focusShift;
+  const rearLensX = frontLensX + separation;
+  const rearToSensor = sensorWorldX - rearLensX;
+  const barrelFrontX = frontLensX - LENS_ELEMENT_RX;
+  const apertureX = frontLensX + APERTURE_PLANE_OFFSET;
+  const objectDistance = frontLensX - objectWorldX;
 
-  const physics = useMemo(
-    () =>
-      evaluateThinLens({
-        focalLength,
-        objectDistance,
-        objectHeight: objectCenterHeight,
-        sensorDistance,
-      }),
-    [focalLength, objectDistance, objectCenterHeight, sensorDistance],
-  );
+  const group = evaluateTwoGroupZoom({
+    separation,
+    objectDistanceFromFront: objectDistance,
+    objectHeight: objectCenterHeight,
+    rearToSensor,
+  });
+
+  const physics = {
+    imageDistance: group.imageDistanceFromRear,
+    imageHeight: group.imageHeight,
+    magnification: group.magnification,
+    focusError: group.focusError,
+  };
 
   const focus = focusState(physics.focusError, focalLength);
 
   const geometry = useMemo(() => {
     const objectX = objectWorldX;
     const sensorX = sensorWorldX;
-    const lensX = opticalLensX;
-    const fFrontX = lensX - focalLength;
-    const fPrimeX = lensX + focalLength;
     const tipY = objectWorldY;
-    const imageDistance = physics.imageDistance;
-    const imageX =
-      imageDistance !== null ? lensX + imageDistance : sensorX;
-    const imageY =
-      (physics.imageHeight ?? 0) + cameraWorldY;
     const drawEndX = Math.max(sensorX + 400, VIEW_WIDTH + 240);
-    const lensRays = buildConvexLensRays({
-      objectX,
-      lensX,
-      sensorX,
-      objectHeight: objectCenterHeight,
-      fanEmitCenterY: objectCenterHeight,
-      fanEmitRadius: TREE_FAN_EMIT_RADIUS,
-      focalLength,
-      apertureHalfHeight,
-      lensHalfHeight: LENS_ELEMENT_RY,
-      apertureOffset: APERTURE_PLANE_OFFSET,
-      barrelHalfHeight: BARREL_HALF_HEIGHT,
-      drawEndX,
-      includePrincipalRays: false,
-    });
+    const lensRays: ConvexLensRays = {
+      rays: [],
+      fanRays: buildTwoGroupFanRays({
+        objectX,
+        emitCenterY: objectCenterHeight,
+        emitRadius: TREE_FAN_EMIT_RADIUS,
+        frontX: frontLensX,
+        rearX: rearLensX,
+        apertureX,
+        apertureHalfHeight,
+        lensHalfHeight: LENS_ELEMENT_RY,
+        barrelHalfHeight: BARREL_HALF_HEIGHT,
+        drawEndX,
+      }),
+      imagePoint: physics.imageDistance !== null
+        ? { x: rearLensX + physics.imageDistance, y: physics.imageHeight ?? 0 }
+        : null,
+      virtual: group.virtual,
+    };
 
     return {
       objectX,
       sensorX,
       tipY,
       lensRays,
-      imageX,
-      imageY,
-      imageDistance,
-      lensX,
-      fFrontX,
-      fPrimeX,
       barrelFrontX,
-      barrelLength,
-      barrelExtension,
-      virtual: lensRays?.virtual ?? false,
+      apertureX,
+      frontLensX,
+      rearLensX,
       sensorYMin: -CAMERA_BODY_HALF_HEIGHT + SENSOR_STRIP_INSET,
       sensorYMax: CAMERA_BODY_HALF_HEIGHT - SENSOR_STRIP_INSET,
       cameraAxisSvgY: cameraAxisSvgY(cameraWorldY),
       drawEndX,
     };
   }, [
-    focalLength,
     apertureHalfHeight,
     objectWorldX,
     objectWorldY,
     cameraWorldY,
     objectCenterHeight,
-    opticalLensX,
+    frontLensX,
+    rearLensX,
     barrelFrontX,
-    barrelLength,
-    barrelExtension,
+    apertureX,
+    group.virtual,
     physics.imageDistance,
     physics.imageHeight,
     sensorWorldX,
@@ -373,7 +378,7 @@ export default function ThinLensRaysInteractive() {
       };
       viewportRef.current?.setPointerCapture(event.pointerId);
     },
-    [barrelExtension, cameraWorldY, objectWorldX, objectWorldY, sensorWorldX, viewPanX, viewPanY, viewScale],
+    [cameraWorldY, objectWorldX, objectWorldY, sensorWorldX, viewPanX, viewPanY, viewScale],
   );
 
   useEffect(() => {
@@ -433,43 +438,8 @@ export default function ThinLensRaysInteractive() {
   }, []);
 
   const summary = useMemo(() => {
-    if (focus === 'at-focal') {
-      return 'Subject is at the focal distance — no real image forms on the sensor side. Move the object farther away, or use a shorter focal length.';
-    }
-    const minDo = minimumObjectDistance(focalLength);
-    const tooClose = objectDistance < minDo + MIN_GAP;
-    const mag = physics.magnification;
-    const size =
-      mag === null
-        ? ''
-        : Math.abs(mag) < 0.95
-          ? 'smaller than life'
-          : Math.abs(mag) > 1.05
-            ? 'larger than life'
-            : 'near life size';
-    const orient = mag !== null && mag < 0 ? 'inverted' : 'upright';
-    const planeX =
-      physics.imageDistance !== null
-        ? `Focus plane is ${Math.round(Math.abs(physics.imageDistance))} units behind the lens; sensor is at ${Math.round(sensorDistance)}`
-        : '';
-    const focusText =
-      focus === 'in-focus'
-        ? 'Focus plane lines up with the sensor — subject distance matches the lens equation.'
-        : focus === 'behind'
-          ? 'Focus plane is farther from the lens than the sensor — move the object farther away or slide the camera left.'
-          : 'Focus plane is closer to the lens than the sensor — move the object closer or slide the camera right.';
-    const closeNote = tooClose
-      ? ` This focal length cannot focus closer than about ${Math.round(minDo)} units (longer lenses need more working distance).`
-      : '';
-    return `${focusText}${planeX ? ` (${planeX}).` : ''} Image is ${orient}${size ? ` and ${size}` : ''}.${closeNote} Focal length sets the optics (zoom). Barrel extend slides the front group and lens–sensor gap. Sharp when focus-plane distance matches sensor depth — slide the camera, the object, or the barrel.`;
-  }, [
-    focus,
-    focalLength,
-    objectDistance,
-    physics.imageDistance,
-    physics.magnification,
-    sensorDistance,
-  ]);
+    return focus === 'in-focus' ? 'In focus' : 'Out of focus';
+  }, [focus]);
 
   const dragHandleClass =
     'pointer-events-auto cursor-grab touch-none active:cursor-grabbing focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
@@ -502,21 +472,6 @@ export default function ThinLensRaysInteractive() {
           role="img"
           aria-label="Side-view camera with light fan from the object and aperture-clipped rays — scroll to zoom, drag empty space to pan, drag the object or camera body"
         >
-          <defs>
-            <marker
-              id="thin-lens-arrow"
-              markerWidth="8"
-              markerHeight="8"
-              refX="6"
-              refY="4"
-              orient="auto"
-            >
-              <path
-                d="M0,0 L8,4 L0,8 Z"
-                className="fill-current"
-              />
-            </marker>
-          </defs>
           <line
             x1={SCENE_BOUNDS.minX}
             y1={geometry.cameraAxisSvgY}
@@ -526,9 +481,9 @@ export default function ThinLensRaysInteractive() {
             strokeWidth={1 / viewScale}
           />
           <DraggableCamera
-            lensX={geometry.lensX}
+            frontLensX={geometry.frontLensX}
+            rearLensX={geometry.rearLensX}
             barrelFrontX={geometry.barrelFrontX}
-            barrelLength={geometry.barrelLength}
             sensorX={geometry.sensorX}
             axisSvgY={geometry.cameraAxisSvgY}
             className={dragHandleClass}
@@ -536,7 +491,7 @@ export default function ThinLensRaysInteractive() {
           />
           <RayLines
             lensRays={geometry.lensRays}
-            lensX={geometry.lensX}
+            lensX={geometry.rearLensX}
             sensorX={geometry.sensorX}
             sensorYMin={geometry.sensorYMin}
             sensorYMax={geometry.sensorYMax}
@@ -545,28 +500,10 @@ export default function ThinLensRaysInteractive() {
             worldModelYOffset={cameraWorldY}
           />
           <ApertureBlades
-            lensX={geometry.lensX}
+            x={geometry.apertureX}
             axisSvgY={geometry.cameraAxisSvgY}
             apertureHalfHeight={apertureHalfHeight}
           />
-          <FocalPointMarker
-            cx={geometry.fFrontX}
-            axisSvgY={geometry.cameraAxisSvgY}
-            label="F"
-          />
-          <FocalPointMarker
-            cx={geometry.fPrimeX}
-            axisSvgY={geometry.cameraAxisSvgY}
-            label="F′"
-          />
-          {geometry.imageDistance !== null ? (
-            <ImageArrow
-              imageX={geometry.imageX}
-              imageWorldY={geometry.imageY}
-              axisWorldY={cameraWorldY}
-              virtual={geometry.virtual}
-            />
-          ) : null}
           <DraggableObject
             objectX={geometry.objectX}
             tipWorldY={geometry.tipY}
@@ -609,8 +546,8 @@ export default function ThinLensRaysInteractive() {
           </span>
           <input
             type="range"
-            min={28}
-            max={110}
+            min={FOCAL_LENGTH_LIMITS.min}
+            max={FOCAL_LENGTH_LIMITS.max}
             step={1}
             value={focalLength}
             onChange={(e) => setFocalLength(Number(e.target.value))}
@@ -648,23 +585,21 @@ export default function ThinLensRaysInteractive() {
           <span
             className={sliderLabelClass()}
           >
-            Barrel extend
+            Focus
             {' · '}
             <span
               className="font-normal text-foreground/65"
             >
-              {Math.round(sensorDistance)}
-              {' '}
-              to sensor
+              {Math.round(focusTravel)}
             </span>
           </span>
           <input
             type="range"
             min={0}
-            max={BARREL_EXTENSION_MAX}
+            max={FOCUS_TRAVEL_MAX}
             step={1}
-            value={barrelExtension}
-            onChange={(e) => setBarrelExtension(Number(e.target.value))}
+            value={focusTravel}
+            onChange={(e) => setFocusTravel(Number(e.target.value))}
             className={sliderClass()}
           />
         </label>
@@ -683,17 +618,17 @@ const CAMERA_BODY_BACK_OVERHANG = 22;
 const CAMERA_BODY_MOUNT_DEPTH = 4;
 
 function DraggableCamera({
-  lensX,
+  frontLensX,
+  rearLensX,
   barrelFrontX,
-  barrelLength,
   sensorX,
   axisSvgY,
   className,
   onPointerDown,
 }: {
-  lensX: number;
+  frontLensX: number;
+  rearLensX: number;
   barrelFrontX: number;
-  barrelLength: number;
   sensorX: number;
   axisSvgY: number;
   className: string;
@@ -712,7 +647,8 @@ function DraggableCamera({
       onPointerDown={onPointerDown}
     >
       <ThinLensCameraBody
-        lensX={lensX}
+        frontLensX={frontLensX}
+        rearLensX={rearLensX}
         barrelFrontX={barrelFrontX}
         sensorX={sensorX}
         axisSvgY={axisSvgY}
@@ -729,12 +665,14 @@ function DraggableCamera({
 }
 
 function ThinLensCameraBody({
-  lensX,
+  frontLensX,
+  rearLensX,
   barrelFrontX,
   sensorX,
   axisSvgY,
 }: {
-  lensX: number;
+  frontLensX: number;
+  rearLensX: number;
   barrelFrontX: number;
   sensorX: number;
   axisSvgY: number;
@@ -771,11 +709,19 @@ function ThinLensCameraBody({
         strokeWidth="1.5"
       />
       <ellipse
-        cx={lensX}
+        cx={frontLensX}
         cy={axisSvgY}
         rx={LENS_ELEMENT_RX}
         ry={LENS_ELEMENT_RY}
         className="fill-blue-500/30 stroke-blue-500/45 dark:fill-sky-400/30 dark:stroke-sky-400/45"
+        strokeWidth="2.5"
+      />
+      <ellipse
+        cx={rearLensX}
+        cy={axisSvgY}
+        rx={LENS_ELEMENT_RX}
+        ry={LENS_ELEMENT_RY}
+        className="fill-blue-500/20 stroke-blue-500/55 dark:fill-sky-400/20 dark:stroke-sky-400/55"
         strokeWidth="2.5"
       />
       <rect
@@ -808,15 +754,14 @@ function ThinLensCameraBody({
 }
 
 function ApertureBlades({
-  lensX,
+  x,
   axisSvgY,
   apertureHalfHeight,
 }: {
-  lensX: number;
+  x: number;
   axisSvgY: number;
   apertureHalfHeight: number;
 }) {
-  const x = lensX + APERTURE_PLANE_OFFSET;
   const barrelTop = axisSvgY - BARREL_HALF_HEIGHT;
   const barrelBottom = axisSvgY + BARREL_HALF_HEIGHT;
   const openTop = axisSvgY - Math.min(apertureHalfHeight, BARREL_HALF_HEIGHT);
@@ -924,67 +869,6 @@ function RayLines({
           );
         })}
     </g>
-  );
-}
-
-function FocalPointMarker({
-  cx,
-  axisSvgY,
-  label,
-}: {
-  cx: number;
-  axisSvgY: number;
-  label: string;
-}) {
-  return (
-    <g
-      className="pointer-events-none"
-      aria-hidden
-    >
-      <circle
-        cx={cx}
-        cy={axisSvgY}
-        r="4.5"
-        className="fill-red-500 stroke-red-700 dark:fill-red-400 dark:stroke-red-300"
-        strokeWidth="1.25"
-      />
-      <text
-        x={cx}
-        y={axisSvgY - 10}
-        textAnchor="middle"
-        className="fill-foreground/75 text-[11px] font-medium"
-      >
-        {label}
-      </text>
-    </g>
-  );
-}
-
-function ImageArrow({
-  imageX,
-  imageWorldY,
-  axisWorldY,
-  virtual,
-}: {
-  imageX: number;
-  imageWorldY: number;
-  axisWorldY: number;
-  virtual: boolean;
-}) {
-  const axisSvgY = toSvgY(axisWorldY);
-  const tipSvgY = toSvgY(imageWorldY);
-  return (
-    <line
-      x1={imageX}
-      y1={axisSvgY}
-      x2={imageX}
-      y2={tipSvgY}
-      className={clsx(
-        'pointer-events-none stroke-2 text-foreground/75',
-        virtual && 'stroke-dashed opacity-70',
-      )}
-      markerEnd="url(#thin-lens-arrow)"
-    />
   );
 }
 
