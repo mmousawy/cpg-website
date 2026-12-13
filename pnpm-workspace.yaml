@@ -23,3 +23,6 @@ minimumReleaseAgeExclude:
   - '@tanstack/react-query@5.106.1 || 5.107.1'
   - playwright-core@1.65.0
   - playwright@1.65.0
+
+patchedDependencies:
+  '@react-three/fiber@9.8.2': patches/@react-three__fiber@9.8.2.patch

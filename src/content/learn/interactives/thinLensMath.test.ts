@@ -3,10 +3,24 @@ import { describe, expect, it } from 'vitest';
 import {
   APERTURE_PLANE_OFFSET,
   buildConvexLensRays,
+  buildFocalLengthParallelRays,
+  circleOfConfusionMm,
+  classicDepthOfField,
+  combinedFocalLengthForSeparation,
+  depthOfFieldBandTwoGroup,
   evaluateThinLens,
+  evaluateTwoGroupZoom,
   rayDisplayPath,
+  rearFocalDistance,
+  sensorCocDiameterMmToBlurRadiusPx,
+  sensorCocToDofBufferMagnitude,
   thinLensImageDistance,
+  zoomGroupSeparation,
 } from './thinLensMath';
+import {
+  expectedDofBufferMagnitude,
+  thinLensCocBufferMagnitude,
+} from './thinLensDofShared';
 
 describe('thinLensImageDistance', () => {
   it('computes image distance for distant object', () => {
@@ -325,6 +339,253 @@ describe('rayDisplayPath', () => {
     const parallel = result.rays[0]!.solid;
     const drawn = rayDisplayPath(parallel, 300, 450, -3, 3, 700);
     expect(drawn[drawn.length - 1]!.x).toBeGreaterThan(450);
+  });
+});
+
+describe('buildFocalLengthParallelRays', () => {
+  it('sends parallel rays to the rear focal point', () => {
+    /** Fixed drawable separation (UI FL→sep is linear, not thin-lens inverse). */
+    const separation = 70;
+    const frontX = 100;
+    const rearX = frontX + separation;
+    const demo = buildFocalLengthParallelRays({
+      frontX,
+      rearX,
+      heights: [-16, 16],
+      startX: frontX - 120,
+      drawEndX: rearX + 200,
+      lensHalfHeight: 40,
+      barrelHalfHeight: 36,
+    });
+    expect(demo.combinedFocalLength).toBeCloseTo(
+      combinedFocalLengthForSeparation(separation),
+      5,
+    );
+    expect(demo.rearFocalX).toBeCloseTo(rearX + rearFocalDistance(separation), 5);
+    for (const ray of demo.rays) {
+      const end = ray[ray.length - 1]!;
+      expect(end.x).toBeCloseTo(demo.rearFocalX, 4);
+      expect(end.y).toBeCloseTo(0, 4);
+    }
+  });
+});
+
+describe('zoomGroupSeparation', () => {
+  it('extends barrel length linearly across the UI focal-length range', () => {
+    const wide = zoomGroupSeparation(16);
+    const mid = zoomGroupSeparation(158);
+    const tele = zoomGroupSeparation(300);
+    expect(mid - wide).toBeCloseTo(tele - mid, 0);
+    expect(tele).toBeGreaterThan(wide);
+  });
+});
+
+describe('depthOfFieldBandTwoGroup', () => {
+  it('places focus where image-plane error is ~0', () => {
+    const focalLength = 36;
+    const zoomSep = zoomGroupSeparation(focalLength);
+    const infinityBackFocus = rearFocalDistance(zoomSep);
+    const barrelLength = zoomSep + infinityBackFocus;
+    const focusTravel = Math.min(3, Math.max(0, zoomSep - 12));
+    const rearToSensor = infinityBackFocus + focusTravel;
+    const separation = barrelLength - rearToSensor;
+    expect(separation).toBeGreaterThanOrEqual(12);
+    const band = depthOfFieldBandTwoGroup({
+      separation,
+      rearToSensor,
+      fNumber: 2.8,
+      focalLength,
+    });
+    expect(band.focusDistance).not.toBeNull();
+    expect(Number.isFinite(band.focusDistance!)).toBe(true);
+    const image = evaluateTwoGroupZoom({
+      separation,
+      objectDistanceFromFront: band.focusDistance!,
+      objectHeight: 0,
+      rearToSensor,
+    });
+    expect(image.focusError).not.toBeNull();
+    expect(Math.abs(image.focusError!)).toBeLessThan(0.2);
+  });
+
+  it('focuses at infinity when the sensor sits at the rear focal point', () => {
+    const focalLength = 40;
+    const separation = zoomGroupSeparation(focalLength);
+    const band = depthOfFieldBandTwoGroup({
+      separation,
+      rearToSensor: rearFocalDistance(separation),
+      fNumber: 2.8,
+      focalLength,
+    });
+    expect(band.focusDistance).toBe(Number.POSITIVE_INFINITY);
+    expect(band.farDistance).toBe(Number.POSITIVE_INFINITY);
+    expect(band.nearDistance).not.toBeNull();
+    expect(Number.isFinite(band.nearDistance!)).toBe(true);
+  });
+
+  it('thins the near–far band at longer focal length', () => {
+    const focusDistance = 160;
+    const wide = classicDepthOfField({
+      focalLength: 29,
+      fNumber: 2.8,
+      focusDistance,
+    });
+    const tele = classicDepthOfField({
+      focalLength: 55,
+      fNumber: 2.8,
+      focusDistance,
+    });
+    expect(wide.farDistance).not.toBe(Infinity);
+    expect(tele.farDistance).not.toBe(Infinity);
+    const wideSpan = wide.farDistance - wide.nearDistance;
+    const teleSpan = tele.farDistance - tele.nearDistance;
+    expect(teleSpan).toBeLessThan(wideSpan * 0.55);
+  });
+
+  it('matches textbook DoF near/far for 50 mm f/8 (c = 0.03 mm)', () => {
+    const optics = {
+      focalLength: 50,
+      fNumber: 8,
+      circleOfConfusion: 0.03,
+    } as const;
+    const H = classicDepthOfField({
+      ...optics,
+      focusDistance: Number.POSITIVE_INFINITY,
+    }).hyperfocal;
+    expect(H / 1000).toBeCloseTo(10.47, 1);
+
+    const rows: Array<{
+      sM: number;
+      nearM: number;
+      farM: number | null;
+    }> = [
+      { sM: 0.5, nearM: 0.48, farM: 0.52 },
+      { sM: 1, nearM: 0.92, farM: 1.1 },
+      { sM: 3, nearM: 2.34, farM: 4.18 },
+      { sM: 5, nearM: 3.39, farM: 9.49 },
+      { sM: H / 1000, nearM: 5.25, farM: null },
+    ];
+    for (const row of rows) {
+      const slab = classicDepthOfField({
+        ...optics,
+        focusDistance: row.sM * 1000,
+      });
+      expect(slab.nearDistance / 1000).toBeCloseTo(row.nearM, 1);
+      if (row.farM === null) {
+        expect(slab.farDistance).toBe(Number.POSITIVE_INFINITY);
+      } else {
+        expect(slab.farDistance / 1000).toBeCloseTo(row.farM, 1);
+      }
+    }
+  });
+
+  it('grows thin-lens CoC with defocus, aperture, and focal length', () => {
+    const base = circleOfConfusionMm({
+      focalLengthMm: 50,
+      fNumber: 2.8,
+      subjectDistanceM: 12,
+      focusDistanceM: 5,
+    });
+    expect(base).toBeGreaterThan(0);
+
+    const farther = circleOfConfusionMm({
+      focalLengthMm: 50,
+      fNumber: 2.8,
+      subjectDistanceM: 36,
+      focusDistanceM: 5,
+    });
+    expect(farther).toBeGreaterThan(base);
+
+    const stoppedDown = circleOfConfusionMm({
+      focalLengthMm: 50,
+      fNumber: 16,
+      subjectDistanceM: 12,
+      focusDistanceM: 5,
+    });
+    expect(stoppedDown).toBeLessThan(base * 0.3);
+
+    const tele = circleOfConfusionMm({
+      focalLengthMm: 200,
+      fNumber: 2.8,
+      subjectDistanceM: 12,
+      focusDistanceM: 5,
+    });
+    expect(tele).toBeGreaterThan(base * 3);
+
+    const atFocus = circleOfConfusionMm({
+      focalLengthMm: 50,
+      fNumber: 2.8,
+      subjectDistanceM: 5,
+      focusDistanceM: 5,
+    });
+    expect(atFocus).toBeLessThan(1e-6);
+
+    const infinityFocusNear = circleOfConfusionMm({
+      focalLengthMm: 50,
+      fNumber: 5.6,
+      subjectDistanceM: 2,
+      focusDistanceM: Number.POSITIVE_INFINITY,
+    });
+    const infinityFocusFar = circleOfConfusionMm({
+      focalLengthMm: 50,
+      fNumber: 5.6,
+      subjectDistanceM: 40,
+      focusDistanceM: Number.POSITIVE_INFINITY,
+    });
+    expect(infinityFocusNear).toBeGreaterThan(infinityFocusFar);
+  });
+
+  it('maps sensor CoC diameter to blur radius and DoF buffer magnitude', () => {
+    const radius = sensorCocDiameterMmToBlurRadiusPx(0.24, 480, 24);
+    expect(radius).toBeCloseTo(2.4, 5);
+
+    expect(
+      sensorCocToDofBufferMagnitude(0.045, 480, 20, 24, 0.045),
+    ).toBeCloseTo(0, 5);
+    expect(
+      sensorCocToDofBufferMagnitude(0.245, 480, 20, 24, 0.045),
+    ).toBeCloseTo(0.1, 2);
+  });
+
+  it('matches shared soft CoC buffer magnitude helper', () => {
+    expect(
+      thinLensCocBufferMagnitude({
+        cocDiameterMm: 0.1,
+        cocSoftMm: 0.1,
+        magnitudeCap: 1,
+      }),
+    ).toBeCloseTo(0.5, 5);
+
+    const wideOpen = expectedDofBufferMagnitude({
+      focalLengthMm: 50,
+      fNumber: 1.4,
+      subjectDistanceM: 20,
+      focusDistanceM: 5,
+    });
+    const stopped = expectedDofBufferMagnitude({
+      focalLengthMm: 50,
+      fNumber: 16,
+      subjectDistanceM: 20,
+      focusDistanceM: 5,
+    });
+    expect(wideOpen).toBeGreaterThan(stopped);
+    expect(wideOpen).toBeGreaterThan(0.55);
+    expect(wideOpen).toBeLessThanOrEqual(1);
+    const farther = expectedDofBufferMagnitude({
+      focalLengthMm: 50,
+      fNumber: 1.4,
+      subjectDistanceM: 80,
+      focusDistanceM: 5,
+    });
+    expect(farther).toBeGreaterThan(wideOpen);
+    expect(
+      expectedDofBufferMagnitude({
+        focalLengthMm: 50,
+        fNumber: 5.6,
+        subjectDistanceM: 5,
+        focusDistanceM: 5,
+      }),
+    ).toBeCloseTo(0, 5);
   });
 });
 

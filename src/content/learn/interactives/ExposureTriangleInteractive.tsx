@@ -137,7 +137,7 @@ export default function ExposureTriangleInteractive() {
       window.clearTimeout(focusAssistTimer.current);
       setAssist(null);
       setFocusPlane(plane);
-      return 'immediate' as const;
+      return 'accepted' as const;
     }
     const correction = focusExposureCorrection(shutterSec, F_STOPS, ISO_STOPS);
     if (!correction.reachable) {

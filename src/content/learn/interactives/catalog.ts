@@ -51,11 +51,11 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
     id: 'thin-lens-rays',
     title: 'Thin-lens ray playground',
     summary:
-      'Move the subject and focal length to see how rays converge on the sensor and when the image is in focus.',
+      'A WebGL optical bench with three trees at different distances: drag trees and camera, watch the focus plane in the view frustum, and see depth of field through a second sensor camera.',
     lessonSlug: 'physics-of-cameras',
     screenshot: {
       src: '/learn/screenshots/thin-lens-rays.webp',
-      alt: 'Thin-lens ray diagram with object, lens, and sensor',
+      alt: 'Isometric thin-lens WebGL bench with trees and a live sensor camera preview',
     },
   },
 ];

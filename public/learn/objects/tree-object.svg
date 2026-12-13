@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <!-- Trunk -->
+  <path
+    d="M46 58 V92 H54 V58 Z"
+    fill="#8B5A2B"
+  />
+  <path
+    d="M48 58 V90 H52 V58 Z"
+    fill="#A67C52"
+  />
+  <!-- Canopy layers -->
+  <ellipse cx="50" cy="42" rx="32" ry="26" fill="#2F6B3A" />
+  <ellipse cx="38" cy="36" rx="18" ry="16" fill="#3F8F4A" />
+  <ellipse cx="62" cy="38" rx="17" ry="15" fill="#3F8F4A" />
+  <ellipse cx="50" cy="28" rx="20" ry="16" fill="#4CAF50" />
+  <ellipse cx="44" cy="24" rx="10" ry="8" fill="#6BC46D" />
+  <ellipse cx="56" cy="22" rx="9" ry="7" fill="#5DBB63" />
+</svg>
