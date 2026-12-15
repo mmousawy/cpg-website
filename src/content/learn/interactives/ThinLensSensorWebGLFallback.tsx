@@ -12,13 +12,15 @@ import {
   EffectComposer,
   SMAA,
 } from '@react-three/postprocessing';
-import { Suspense, useMemo, useRef } from 'react';
-import { KernelSize, type DepthOfFieldEffect } from 'postprocessing';
+import { Suspense, useMemo, useRef, useState } from 'react';
+import { type DepthOfFieldEffect } from 'postprocessing';
 import {
   PCFShadowMap,
   PerspectiveCamera as ThreePerspectiveCamera,
 } from 'three';
 
+import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
+import { ThinLensAmbientOcclusion } from './ThinLensAmbientOcclusion';
 import ThinLensWorld from './ThinLensWorld';
 import { THIN_LENS_GL_PROPS } from './ThinLensWebGLSupport';
 import { apertureBrightnessMultiplier } from './thinLensMath';
@@ -40,7 +42,7 @@ import {
   type ThinLensTreeView,
 } from './thinLensSceneShared';
 
-const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV1c';
+const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV2Rclick';
 const BOKEH_BASE_SAMPLES = 128;
 const BOKEH_FILL_SAMPLES = 32;
 const BOKEH_IRIS_BLADES = 6;
@@ -217,19 +219,18 @@ function upgradeDofBokehQuality(effect: DepthOfFieldEffect, fNumber: number) {
     return;
   }
   dofBokehUpgraded.add(effect);
-  /** Soften CoC silhouettes — stock far gather uses raw CoC (hard edges). */
-  effect.blurPass.kernelSize = KernelSize.LARGE;
 
   const dof = effect as DofPasses;
-  const blurredCoc = dof.renderTargetCoCBlurred.texture;
   const nearBase = dof.bokehNearBasePass.fullscreenMaterial;
   const farBase = dof.bokehFarBasePass.fullscreenMaterial;
   const nearFill = dof.bokehNearFillPass.fullscreenMaterial;
   const farFill = dof.bokehFarFillPass.fullscreenMaterial;
-  /** Far passes default to raw CoC; blur them like near to kill silhouette ridges. */
-  farBase.cocBuffer = blurredCoc;
-  farFill.cocBuffer = blurredCoc;
-  effect.uniforms.get('farCoCBuffer')!.value = blurredCoc;
+  /**
+   * Far gather and the far blend stay on the unblurred CoC. Blurring that
+   * map smears the ground's defocus onto the upper part of each blade, so
+   * tips look softer than the base even when lens distance barely changes.
+   * Near still uses the blurred CoC so close bokeh can spill forward.
+   */
   nearBase.fragmentShader = buildBokehBaseShader('r');
   farBase.fragmentShader = buildBokehBaseShader('g');
   nearFill.fragmentShader = buildBokehFillShader('r');
@@ -256,7 +257,6 @@ uniform float focusDistance;
 uniform float focusRange;
 uniform float focalLengthMm;
 uniform float apertureN;
-uniform float focusMeters;
 uniform float metersPerScene;
 uniform float sensorHeightMm;
 uniform float viewportHeight;
@@ -290,7 +290,7 @@ float ${THIN_LENS_COC_MARKER}=1.0;
 float f=max(focalLengthMm,1.0)*0.001;
 float N=max(apertureN,1.2);
 float s=max(distanceM,f*1.01);
-float sf=max(focusMeters,f*1.01);
+float sf=max(focusDistance*metersPerScene,f*1.01);
 float cocMm=((f*f)/N)*(abs(s-sf)/(s*max(sf-f,1.0e-6)))*1000.0;
 float soft=max(cocSoftMm,1.0e-4);
 float raw=cocMm/(cocMm+soft);
@@ -364,7 +364,6 @@ function SensorEffects({
       if (!mat.uniforms.focalLengthMm) {
         mat.uniforms.focalLengthMm = { value: focalLength };
         mat.uniforms.apertureN = { value: fNumber };
-        mat.uniforms.focusMeters = { value: focusMeters };
         mat.uniforms.metersPerScene = { value: metersPerSceneUnit() };
         mat.uniforms.sensorHeightMm = { value: DOF_SENSOR_HEIGHT_MM };
         mat.uniforms.viewportHeight = { value: size.height };
@@ -379,12 +378,13 @@ function SensorEffects({
     if (!uniforms.focalLengthMm) return;
     uniforms.focalLengthMm.value = focalLength;
     uniforms.apertureN.value = fNumber;
-    uniforms.focusMeters.value = focusMeters;
+    uniforms.focusDistance.value = worldFocusDistance;
     uniforms.metersPerScene.value = metersPerSceneUnit();
     uniforms.sensorHeightMm.value = DOF_SENSOR_HEIGHT_MM;
     uniforms.viewportHeight.value = size.height;
     uniforms.cocSoftMm.value = DOF_SOFT_COC_MM;
     uniforms.cocMagnitudeCap.value = DOF_COC_MAGNITUDE_CAP;
+    mat.focusDistance = worldFocusDistance;
   });
 
   const { brightnessOffset, contrast } = sensorExposureGrade(brightness);
@@ -392,7 +392,12 @@ function SensorEffects({
   return (
     <EffectComposer
       multisampling={8}
+      enableNormalPass
     >
+      <ThinLensAtmosphericFogPass
+        bench={false}
+      />
+      <ThinLensAmbientOcclusion />
       <SMAA />
       <DepthOfField
         ref={dofRef}
@@ -407,6 +412,25 @@ function SensorEffects({
       />
     </EffectComposer>
   );
+}
+
+function DeferredSensorEffects(props: {
+  focusDistance: number | null;
+  focalLength: number;
+  fNumber: number;
+  brightness: number;
+}) {
+  const [ready, setReady] = useState(false);
+  const armed = useRef(false);
+  useFrame(() => {
+    if (armed.current) return;
+    armed.current = true;
+    setReady(true);
+  });
+  if (!ready) return null;
+  return <SensorEffects
+    {...props}
+  />;
 }
 
 export type ThinLensSensorWebGLProps = {
@@ -448,7 +472,7 @@ function SensorWebGLScene({
           exposureBrightness={brightness}
         />
       </Suspense>
-      <SensorEffects
+      <DeferredSensorEffects
         focusDistance={focusDistance}
         focalLength={focalLength}
         fNumber={fNumber}

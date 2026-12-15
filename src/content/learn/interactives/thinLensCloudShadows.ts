@@ -6,6 +6,7 @@
 
 import {
   ShaderChunk,
+  Vector2,
   Vector3,
   type Material,
   type MeshStandardMaterial,
@@ -14,6 +15,20 @@ import {
 
 /** Shared across every cloud-aware shader. */
 export const cloudShadowTimeUniform = { value: 0 };
+
+/** Per page load — offsets procedural cloud layout (declared in CLOUD_SHADOW_GLSL). */
+export const cloudLayoutSeedUniform = { value: new Vector2() };
+
+let cloudLayoutSeedReady = false;
+
+export function ensureCloudLayoutSeed(): void {
+  if (cloudLayoutSeedReady) return;
+  cloudLayoutSeedReady = true;
+  cloudLayoutSeedUniform.value.set(
+    40 + Math.random() * 14_000,
+    40 + Math.random() * 14_000,
+  );
+}
 
 /** World-space sun direction (matches sky disk). Updated each frame. */
 export const sunDirectionUniform = { value: new Vector3(0.22, 0.7, 0.82).normalize() };
@@ -36,8 +51,11 @@ export function thinLensSunDirection(_time: number, target: Vector3): Vector3 {
  * @see https://www.shadertoy.com/view/tdSXzD — fnoise + cloud(), hash 3D noise (no iChannel0).
  */
 export const CLOUD_SHADOW_GLSL = /* glsl */ `
+uniform float uCloudTime;
+uniform vec2 uCloudSeed;
 const float TL_GROUND_Y = -70.0;
-const float TL_CLOUDY = 0.5;
+/** Sky + ground shadow coverage (lower = less cloud). Original Shadertoy: 0.38. */
+const float TL_CLOUDY = 0.30;
 const float TL_HAZE = 0.1;
 const float TL_RAINMULTI = 5.0;
 const float TL_R0 = 6360e3;
@@ -91,7 +109,7 @@ float tlFnoise3(vec3 p, float t) {
 /** Exact Shadertoy cloud() (tdSXzD). */
 float tlCloudST(vec3 p, float t) {
   float cld = tlFnoise3(p * TL_CLOUD_NOISE, t) + TL_CLOUDY * 0.1;
-  cld = smoothstep(0.44, 0.64, cld);
+  cld = smoothstep(0.50, 0.72, cld);
   cld *= cld * (5.0 * TL_RAINMULTI);
   return cld + TL_HAZE;
 }
@@ -100,9 +118,12 @@ vec3 tlCloudWind(float t) {
   return vec3(t * 48.0, 0.0, t * 56.0);
 }
 
-/** Paused daytime sun (dynamic sky wave off). */
-vec3 thinLensSunDir(float time) {
-  return normalize(vec3(0.22, 0.70, 0.82));
+vec3 tlCloudSeedShift() {
+  return vec3(
+    uCloudSeed.x,
+    uCloudSeed.y * 0.37,
+    uCloudSeed.x * 0.19 + uCloudSeed.y * 0.53
+  ) * 920.0;
 }
 
 /** Shadertoy escape() — far intersection with a sphere. */
@@ -122,9 +143,39 @@ float tlSampleCloudAt(vec3 pos, float t) {
   vec3 planetC = vec3(0.0, -TL_R0, 0.0);
   float h = length(pos - planetC) - TL_R0;
   if (h <= TL_CLOUD_H0 || h >= TL_CLOUD_H1) return 0.0;
-  float cld = tlCloudST(pos + tlCloudWind(t), t) * TL_CLOUDY;
+  float cld = tlCloudST(pos + tlCloudWind(t) + tlCloudSeedShift(), t) * TL_CLOUDY;
   cld *= sin(3.1415 * (h - TL_CLOUD_H0) / TL_CLOUD_H0) * TL_CLOUDY;
   return max(cld, 0.0);
+}
+
+// Softer macro shape for sky dome; ground shadows still use tlCloudST.
+float tlCloudSTSky(vec3 p, float t) {
+  float cld = tlFnoise3(p * TL_CLOUD_NOISE * 0.50, t) + TL_CLOUDY * 0.1;
+  cld = smoothstep(0.34, 0.80, cld);
+  cld *= cld * (3.0 * TL_RAINMULTI);
+  return cld + TL_HAZE * 0.42;
+}
+
+float tlSampleCloudAtSky(vec3 pos, float t) {
+  vec3 planetC = vec3(0.0, -TL_R0, 0.0);
+  float h = length(pos - planetC) - TL_R0;
+  if (h <= TL_CLOUD_H0 || h >= TL_CLOUD_H1) return 0.0;
+  float cld = tlCloudSTSky(pos + tlCloudWind(t) + tlCloudSeedShift(), t) * TL_CLOUDY;
+  cld *= sin(3.1415 * (h - TL_CLOUD_H0) / TL_CLOUD_H0) * TL_CLOUDY;
+  return max(cld, 0.0);
+}
+
+/** Wider tent filter — reduces spotty single-sample noise on the dome. */
+float tlSampleCloudAtSkyFiltered(vec3 pos, vec3 rayD, float time) {
+  vec3 tangent = normalize(cross(rayD, vec3(0.0, 1.0, 0.0)) + vec3(0.04, 0.0, 0.02));
+  vec3 bitangent = normalize(cross(rayD, tangent));
+  float r = 540.0;
+  float s = tlSampleCloudAtSky(pos, time);
+  s += tlSampleCloudAtSky(pos + tangent * r, time);
+  s += tlSampleCloudAtSky(pos - tangent * r, time);
+  s += tlSampleCloudAtSky(pos + bitangent * r, time);
+  s += tlSampleCloudAtSky(pos - bitangent * r, time);
+  return s * 0.2;
 }
 
 float tlPerlinFbm(vec2 p) {
@@ -146,22 +197,84 @@ float thinLensCloudCoverWorld(vec2 worldXZ, float time) {
 }
 
 /**
- * Shadertoy densities() cloud path: camera at 50 m, hit the 5–8 km spherical
- * shell around the planet, sample cloud() along that segment.
+ * Shadertoy densities() cloud path: camera at 50 m, one sample through the 5–8 km shell.
  */
 float thinLensCloudCoverSky(vec3 cameraPos, vec3 dir, float groundY, float time) {
   vec3 d = normalize(dir);
-  if (d.y < 0.0) return 0.0;
+  if (d.y <= 0.0) return 0.0;
   vec3 planetC = vec3(0.0, -TL_R0, 0.0);
   vec3 O = vec3(0.0, TL_CAM_H, 0.0);
   float t0 = tlEscape(O, d, TL_R0 + TL_CLOUD_H0, planetC);
   float t1 = tlEscape(O, d, TL_R0 + TL_CLOUD_H1, planetC);
   if (t0 < 0.0 || t1 < 0.0) return 0.0;
-  vec3 pA = O + d * mix(t0, t1, 0.25);
-  vec3 pB = O + d * mix(t0, t1, 0.50);
-  vec3 pC = O + d * mix(t0, t1, 0.75);
-  float dens = (tlSampleCloudAt(pA, time) + tlSampleCloudAt(pB, time) + tlSampleCloudAt(pC, time)) / 3.0;
+  vec3 p = O + d * mix(t0, t1, 0.5);
+  float dens = tlSampleCloudAt(p, time);
+  dens *= smoothstep(0.0, 0.28, d.y);
   return clamp(dens, 0.0, 1.0);
+}
+
+/**
+ * Sky dome clouds: short view march through the shell + sun-beer (no edge self-shadow).
+ */
+vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
+  vec3 d = normalize(dir);
+  if (d.y <= 0.0) return vec4(0.0);
+  vec3 planetC = vec3(0.0, -TL_R0, 0.0);
+  vec3 sunD = normalize(sun);
+  float t0 = tlEscape(cameraPos, d, TL_R0 + TL_CLOUD_H0, planetC);
+  float t1 = tlEscape(cameraPos, d, TL_R0 + TL_CLOUD_H1, planetC);
+  if (t0 < 0.0 || t1 < 0.0) return vec4(0.0);
+
+  float horizonFade = smoothstep(0.0, 0.30, d.y);
+  float cosViewSun = dot(d, sunD);
+  float skySunSide = smoothstep(-0.38, 0.52, cosViewSun);
+  float skyAway = smoothstep(0.12, -0.58, cosViewSun);
+  float span = t1 - t0;
+  float stepLen = span * 0.25;
+  float sigma = 0.00019;
+
+  float transmittance = 1.0;
+  vec3 radiance = vec3(0.0);
+  float peakDens = 0.0;
+
+  for (float i = 0.0; i < 4.0; i += 1.0) {
+    float ti = t0 + stepLen * (i + 0.5);
+    vec3 p = cameraPos + d * ti;
+    float dens = tlSampleCloudAtSkyFiltered(p, d, time) * horizonFade;
+    peakDens = max(peakDens, dens);
+
+    float od = dens * sigma * stepLen;
+    float scatterAmt = 1.0 - exp(-od);
+
+    float sunAlong = tlSampleCloudAtSky(p + sunD * 460.0, time);
+    sunAlong += tlSampleCloudAtSky(p + sunD * 920.0, time);
+    float sunTrans = exp(-sunAlong * 0.28);
+    float sunLight = mix(0.48, 1.0, sunTrans);
+
+    vec3 shellN = normalize(p - planetC);
+    float hemi = mix(0.78, 1.0, pow(max(dot(shellN, sunD), 0.0), 0.28));
+    hemi *= mix(0.78, 1.04, skySunSide);
+
+    float phase = 1.0 + pow(max(cosViewSun, 0.0), 4.0) * 0.14;
+    vec3 cloudCol = vec3(0.91, 0.94, 0.98) * sunLight * hemi * phase;
+    cloudCol = mix(cloudCol * vec3(0.66, 0.69, 0.72), cloudCol, 1.0 - skyAway * 0.68);
+
+    radiance += transmittance * scatterAmt * cloudCol;
+    transmittance *= exp(-od);
+  }
+
+  float alpha = 1.0 - transmittance;
+  alpha *= smoothstep(0.03, 0.22, peakDens);
+  alpha = clamp(alpha, 0.0, 0.94);
+  if (alpha < 0.01) return vec4(0.0);
+
+  vec3 albedo = radiance / max(alpha, 0.05);
+  float silver = pow(max(cosViewSun, 0.0), 5.0) * alpha * 0.16;
+  albedo = min(albedo + vec3(silver), vec3(1.22));
+  float lum = dot(albedo, vec3(0.299, 0.587, 0.114));
+  albedo = mix(vec3(lum) * vec3(0.9, 0.92, 0.95), albedo, mix(0.58, 1.0, skySunSide));
+
+  return vec4(albedo, alpha);
 }
 
 float thinLensCloudShadow(vec2 worldXZ, float time) {
@@ -193,13 +306,17 @@ const DIR_SHADOW_CLOUD_COMPOSE = /* glsl */ `float tlMapShadow = ( directLight.v
  */
 export function applyCloudShadows(material: Material): void {
   const mat = material as PatchableMaterial;
-  if (mat.userData.thinLensCloudShadows) return;
+  // Material.clone() copies userData but not onBeforeCompile — reinstall the hook.
+  if (mat.userData.thinLensCloudShadows && typeof mat.onBeforeCompile === 'function') {
+    return;
+  }
   mat.userData.thinLensCloudShadows = true;
 
   const prev = mat.onBeforeCompile?.bind(mat);
   mat.onBeforeCompile = (shader) => {
     prev?.(shader);
     shader.uniforms.uCloudTime = cloudShadowTimeUniform;
+    shader.uniforms.uCloudSeed = cloudLayoutSeedUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -228,13 +345,12 @@ varying vec3 vCloudWorldPos;`,
         '#include <common>',
         /* glsl */ `#include <common>
 ${CLOUD_SHADOW_GLSL}
-uniform float uCloudTime;
 varying vec3 vCloudWorldPos;`,
       )
       .replace('#include <lights_fragment_begin>', lightsBegin);
   };
 
-  mat.customProgramCacheKey = () => 'thinLensCloudShadows-v28-st';
+  mat.customProgramCacheKey = () => 'thinLensCloudShadows-v40-uniform-in-chunk';
 }
 
 export function cloudShadowMultiplyGlsl(

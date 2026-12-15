@@ -147,4 +147,5 @@ describe('focus / world scale', () => {
     expect(tenMetersOff).toBeLessThan(sharpMm);
     expect(closeFocusFarSubject).toBeGreaterThan(0.5);
   });
+
 });

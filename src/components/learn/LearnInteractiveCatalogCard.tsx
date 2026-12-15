@@ -16,7 +16,9 @@ export default function LearnInteractiveCatalogCard({
   priorityImage = false,
 }: LearnInteractiveCatalogCardProps) {
   const lessonTitle = lessonTitleForInteractive(entry);
-  const lessonHref = `${routes.learn.url}/${entry.lessonSlug}`;
+  const lessonHref = entry.lessonSlug
+    ? `${routes.learn.url}/${entry.lessonSlug}`
+    : null;
 
   return (
     <article
@@ -48,18 +50,20 @@ export default function LearnInteractiveCatalogCard({
           </p>
         </div>
       </Link>
-      <p
-        className="border-t border-border-color px-3 py-2 text-sm text-foreground/55 sm:px-4"
-      >
-        From lesson:{' '}
-        <Link
-          href={lessonHref}
-          prefetch={false}
-          className="font-medium text-primary hover:underline"
+      {lessonHref && lessonTitle ? (
+        <p
+          className="border-t border-border-color px-3 py-2 text-sm text-foreground/55 sm:px-4"
         >
-          {lessonTitle}
-        </Link>
-      </p>
+          From lesson:{' '}
+          <Link
+            href={lessonHref}
+            prefetch={false}
+            className="font-medium text-primary hover:underline"
+          >
+            {lessonTitle}
+          </Link>
+        </p>
+      ) : null}
     </article>
   );
 }

@@ -51,13 +51,8 @@ export const physicsOfCamerasLesson: LearnLesson = {
       heading: 'Two rays that draw the picture',
       paragraphs: [
         'Picture a ray from a distant point that enters the lens parallel to the axis. After the lens, that ray passes through the focal point on the image side.',
-        'A second ray through the center of the lens barely bends. Where those rays meet is where that object point lands on the sensor — and the ray diagram playground builds the rest.',
+        'A second ray through the center of the lens barely bends. Where those rays meet is where that object point lands on the sensor — and the rest of the image is built the same way, point by point.',
       ],
-    },
-    {
-      kind: 'interactive',
-      heading: 'Ray diagram playground',
-      interactiveId: 'thin-lens-rays',
     },
     {
       kind: 'prose',

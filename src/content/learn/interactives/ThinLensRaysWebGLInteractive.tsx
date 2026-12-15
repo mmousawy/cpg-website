@@ -3,12 +3,22 @@
 import dynamic from 'next/dynamic';
 import {
   useCallback,
-  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
+import { isoNoiseGrainLayer } from '@/lib/learn/isoNoise';
+
+import {
+  FIELD_ISO_DEFAULT_INDEX,
+  FIELD_ISO_STOPS,
+  FIELD_SHUTTER_DEFAULT_INDEX,
+  FIELD_SHUTTER_SECONDS,
+  fieldCameraExposureBrightness,
+} from './fieldCameraExposure';
+import type { FieldCameraViewMode } from './ThinLensDualCanvas';
 import {
   APERTURE_PLANE_OFFSET,
   rearFocalDistance,
@@ -35,49 +45,67 @@ import {
   TREE_LATERAL_Z,
   TREE_TIP_Y,
   clamp,
+  clampCameraPivot,
   clampCameraToGroundGrid,
-  focusSliderTFromMeters,
   focusTravelForMeters,
+  pivotFromSensorX,
+  sensorXFromPivot,
   formatFocusMeters,
   metersToScene,
   lensApertureHalfHeightForIndex,
-  metersFromFocusSliderT,
-  minFocusMeters,
   type ThinLensCameraView,
   type ThinLensTreeView,
   type TreeId,
   type TreePose,
 } from './thinLensSceneShared';
 import { terrainOffsetY } from './thinLensTerrain';
+import { buildFieldCameraColliders } from './fieldCameraCollision';
+import { useAnimatedFocusMeters } from './useAnimatedFocusMeters';
+import { useAnimatedFocalLength } from './useAnimatedFocalLength';
 
 const ThinLensDualCanvas = dynamic(
   () => import('./ThinLensDualCanvas'),
-  { ssr: false },
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="h-[min(78vh,720px)] min-h-[320px] w-full rounded-xl border border-border-color bg-[#14181f]"
+      />
+    ),
+  },
 );
-
-function sliderClass() {
-  return 'w-full accent-primary';
-}
-
-function sliderLabelClass() {
-  return 'text-sm font-medium text-foreground/80';
-}
 
 export default function ThinLensRaysWebGLInteractive() {
   const summaryId = useId();
 
+  const [viewMode, setViewMode] = useState<FieldCameraViewMode>('first');
   const [apertureIndex, setApertureIndex] = useState(4);
   const apertureHalfHeight = lensApertureHalfHeightForIndex(apertureIndex);
   const apertureFNumber = APERTURE_F_STOPS[apertureIndex] ?? APERTURE_F_STOPS[0];
-  const [focalLength, setFocalLength] = useState(FOCAL_LENGTH_LIMITS.min);
-  /** Subject focus distance in metres; `null` = infinity. */
-  const [focusMeters, setFocusMeters] = useState<number | null>(FOCUS_METERS_DEFAULT);
+  const [shutterIndex, setShutterIndex] = useState(FIELD_SHUTTER_DEFAULT_INDEX);
+  const [isoIndex, setIsoIndex] = useState(FIELD_ISO_DEFAULT_INDEX);
+  const shutterSec = FIELD_SHUTTER_SECONDS[shutterIndex] ?? FIELD_SHUTTER_SECONDS[0];
+  const iso = FIELD_ISO_STOPS[isoIndex] ?? FIELD_ISO_STOPS[0];
+  const {
+    focalLength,
+    setFocalLength,
+    nudgeFocalLength,
+  } = useAnimatedFocalLength(FOCAL_LENGTH_LIMITS.min);
+  const { focusMeters, setFocusMeters } = useAnimatedFocusMeters(
+    FOCUS_METERS_DEFAULT,
+    focalLength,
+  );
   /** Height of the optical axis above local terrain under the body. */
   const [cameraHoverY, setCameraHoverY] = useState(CAMERA_HOVER_DEFAULT);
   const [cameraYaw, setCameraYaw] = useState(0);
   const [cameraPitch, setCameraPitch] = useState(0);
-  const [sensorWorldX, setSensorWorldX] = useState(380);
   const [cameraLateralZ, setCameraLateralZ] = useState(CAMERA_DEFAULT_LATERAL_Z);
+  /** Walk pivot (barrel front) — zoom only slides the sensor along the barrel. */
+  const [walkBarrelFrontX, setWalkBarrelFrontX] = useState(
+    () => pivotFromSensorX(380, FOCAL_LENGTH_LIMITS.min),
+  );
+  const focalLengthRef = useRef(focalLength);
+  focalLengthRef.current = focalLength;
   const [treePoses, setTreePoses] = useState<Record<TreeId, TreePose>>(() => {
     const barrelLen = zoomBarrelLength(FOCAL_LENGTH_LIMITS.min);
     const nearX = 380 - barrelLen - NEAR_TREE_GAP;
@@ -97,41 +125,17 @@ export default function ThinLensRaysWebGLInteractive() {
     };
   });
 
-  useEffect(() => {
-    setFocalLength((current) => clamp(
-      current,
-      FOCAL_LENGTH_LIMITS.min,
-      FOCAL_LENGTH_LIMITS.max,
-    ));
-  }, []);
-
   const zoomSeparation = zoomGroupSeparation(focalLength);
   const infinityBackFocus = rearFocalDistance(zoomSeparation);
   const barrelLength = zoomBarrelLength(focalLength);
-  const closestFocusM = minFocusMeters(focalLength);
   const focusTravel = focusTravelForMeters(focalLength, focusMeters);
   const rearToSensor = infinityBackFocus + focusTravel;
   const separation = barrelLength - rearToSensor;
-  const frontLensX = sensorWorldX - barrelLength;
+  const barrelFrontX = walkBarrelFrontX;
+  const frontLensX = barrelFrontX + LENS_ELEMENT_RX;
   const rearLensX = frontLensX + separation;
-  const barrelFrontX = frontLensX - LENS_ELEMENT_RX;
   const apertureX = frontLensX + APERTURE_PLANE_OFFSET;
-
-  useEffect(() => {
-    setFocusMeters((current) => {
-      if (current === null) return null;
-      return Math.max(current, MIN_FOCUS_METERS);
-    });
-  }, [focalLength]);
-
-  /** Tele barrel grows toward −X — pull the body back onto the grid if needed. */
-  useEffect(() => {
-    const next = clampCameraToGroundGrid(sensorWorldX, cameraLateralZ, focalLength);
-    if (next.sensorX !== sensorWorldX) setSensorWorldX(next.sensorX);
-    if (next.lateralZ !== cameraLateralZ) setCameraLateralZ(next.lateralZ);
-    // Drag already clamps; only re-run when zoom barrel length changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
-  }, [focalLength]);
+  const sensorWorldX = sensorXFromPivot(walkBarrelFrontX, focalLength);
 
   const treeViews = useMemo((): ThinLensTreeView[] => (
     TREE_IDS.map((id) => {
@@ -146,9 +150,14 @@ export default function ThinLensRaysWebGLInteractive() {
     })
   ), [treePoses]);
 
+  const walkColliders = useMemo(
+    () => buildFieldCameraColliders(treeViews),
+    [treeViews],
+  );
+
   const cameraWorldY = (
     GROUND_Y
-    + terrainOffsetY(sensorWorldX, cameraLateralZ)
+    + terrainOffsetY(walkBarrelFrontX, cameraLateralZ)
     + cameraHoverY
   );
 
@@ -184,6 +193,13 @@ export default function ThinLensRaysWebGLInteractive() {
     return metersToScene(Math.max(focusMeters, MIN_FOCUS_METERS));
   }, [focusMeters]);
 
+  const exposureBrightness = useMemo(
+    () => fieldCameraExposureBrightness(apertureFNumber, shutterSec, iso),
+    [apertureFNumber, iso, shutterSec],
+  );
+
+  const isoGrain = useMemo(() => isoNoiseGrainLayer(iso), [iso]);
+
   const onTreeMove = useCallback((id: TreeId, worldX: number, lateralZ: number) => {
     setTreePoses((prev) => ({
       ...prev,
@@ -192,10 +208,18 @@ export default function ThinLensRaysWebGLInteractive() {
   }, []);
 
   const onCameraMove = useCallback((sensorX: number, lateralZ: number) => {
-    const clamped = clampCameraToGroundGrid(sensorX, lateralZ, focalLength);
-    setSensorWorldX(clamped.sensorX);
+    const fl = focalLengthRef.current;
+    const clamped = clampCameraToGroundGrid(sensorX, lateralZ, fl);
+    const pivotX = pivotFromSensorX(clamped.sensorX, fl);
+    setWalkBarrelFrontX(pivotX);
     setCameraLateralZ(clamped.lateralZ);
-  }, [focalLength]);
+  }, []);
+
+  const onCameraPivotMove = useCallback((pivotX: number, lateralZ: number) => {
+    const clamped = clampCameraPivot(pivotX, lateralZ, focalLengthRef.current);
+    setWalkBarrelFrontX(clamped.barrelFrontX);
+    setCameraLateralZ(clamped.lateralZ);
+  }, []);
 
   const onCameraHoverChange = useCallback((hoverY: number) => {
     setCameraHoverY(clamp(hoverY, CAMERA_HOVER_MIN, CAMERA_HOVER_MAX));
@@ -208,18 +232,15 @@ export default function ThinLensRaysWebGLInteractive() {
 
   const summary = useMemo(() => {
     const focusLabel = formatFocusMeters(focusMeters);
-    if (apertureFNumber <= 2.8) {
-      return `Amber marks focus at ${focusLabel}. Wide open (f/${apertureFNumber}), only trees near that plane stay sharp — the rest fall off into blur.`;
+    if (viewMode === 'first') {
+      return `Live viewfinder focused at ${focusLabel}. Walk the meadow (WASD or the left stick), look around, and set aperture, shutter, and ISO in the letterbox.`;
     }
-    if (apertureFNumber >= 8) {
-      return `Amber marks focus at ${focusLabel}. Stopped down to f/${apertureFNumber}, more of the scene stays acceptably sharp.`;
-    }
-    return `Amber marks focus at ${focusLabel}. Slide Focus to move that plane; aperture and focal length set how quickly blur grows away from it.`;
-  }, [apertureFNumber, focusMeters]);
+    return `Bench view · focus ${focusLabel}. Drag the camera and trees; the live sensor sits in the corner.`;
+  }, [focusMeters, viewMode]);
 
   return (
     <div
-      className="flex w-full flex-col gap-4"
+      className="flex w-full flex-col gap-3"
     >
       <ThinLensDualCanvas
         summaryId={summaryId}
@@ -228,110 +249,36 @@ export default function ThinLensRaysWebGLInteractive() {
         focalLength={focalLength}
         fNumber={apertureFNumber}
         focusDistance={worldFocusDistance}
+        exposureBrightness={exposureBrightness}
+        isoGrain={isoGrain}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
         onTreeMove={onTreeMove}
         onCameraMove={onCameraMove}
+        onCameraPivotMove={onCameraPivotMove}
         cameraHoverY={cameraHoverY}
         onCameraHoverChange={onCameraHoverChange}
         onCameraAimChange={onCameraAimChange}
+        apertureIndex={apertureIndex}
+        onApertureIndexChange={setApertureIndex}
+        shutterIndex={shutterIndex}
+        onShutterIndexChange={setShutterIndex}
+        isoIndex={isoIndex}
+        onIsoIndexChange={setIsoIndex}
+        onFocalLengthChange={setFocalLength}
+        onFocalLengthNudge={nudgeFocalLength}
+        focusMeters={focusMeters}
+        onFocusMetersChange={setFocusMeters}
+        walkColliders={walkColliders}
       />
 
-      <div
-        className="flex flex-col gap-2"
+      <p
+        id={summaryId}
+        className="text-sm leading-relaxed text-foreground/85"
+        aria-live="polite"
       >
-        <p
-          id={summaryId}
-          className="text-sm leading-relaxed text-foreground/85"
-          aria-live="polite"
-        >
-          {summary}
-        </p>
-      </div>
-
-      <div
-        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-      >
-        <label
-          className="flex flex-col gap-1.5"
-        >
-          <span
-            className={sliderLabelClass()}
-          >
-            Focal length
-            {' · '}
-            <span
-              className="font-normal text-foreground/65"
-            >
-              {Math.round(focalLength)}
-              {' '}
-              mm
-            </span>
-          </span>
-          <input
-            type="range"
-            min={FOCAL_LENGTH_LIMITS.min}
-            max={FOCAL_LENGTH_LIMITS.max}
-            step={1}
-            value={focalLength}
-            onChange={(e) => setFocalLength(Number(e.target.value))}
-            className={sliderClass()}
-          />
-        </label>
-        <label
-          className="flex flex-col gap-1.5"
-        >
-          <span
-            className={sliderLabelClass()}
-          >
-            Aperture
-            {' · '}
-            <span
-              className="font-normal text-foreground/65"
-            >
-              f/
-              {apertureFNumber}
-            </span>
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={APERTURE_F_STOPS.length - 1}
-            step={1}
-            value={apertureIndex}
-            onChange={(e) => setApertureIndex(Number(e.target.value))}
-            className={sliderClass()}
-          />
-        </label>
-        <label
-          className="flex flex-col gap-1.5"
-        >
-          <span
-            className={sliderLabelClass()}
-          >
-            Focus
-            {' · '}
-            <span
-              className="font-normal text-foreground/65"
-            >
-              {formatFocusMeters(focusMeters)}
-            </span>
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.001}
-            /** Left = 30 cm; exponential to far mark; right stop = ∞. */
-            value={focusSliderTFromMeters(focusMeters, closestFocusM)}
-            onChange={(e) => {
-              setFocusMeters(
-                metersFromFocusSliderT(Number(e.target.value), closestFocusM),
-              );
-            }}
-            className={sliderClass()}
-            aria-valuetext={formatFocusMeters(focusMeters)}
-          />
-        </label>
-      </div>
+        {summary}
+      </p>
     </div>
   );
 }

@@ -22,9 +22,16 @@ export const TREE_OBJECT_SRC = '/learn/objects/tree-object.svg';
 export const TREE_DISPLAY_HEIGHT = 88;
 /** Real-world height the drawn trees represent. */
 export const TREE_HEIGHT_METERS = 10;
+/**
+ * First-person eye / optical-axis height. Scene scale is anchored so
+ * {@link TREE_DISPLAY_HEIGHT} ↔ {@link TREE_HEIGHT_METERS}.
+ */
+export const EYE_HEIGHT_METERS = 1.8;
 export const GROUND_Y = -70;
 export const TREE_TIP_Y = GROUND_Y + TREE_DISPLAY_HEIGHT;
 export const TREE_CENTER_Y = GROUND_Y + TREE_DISPLAY_HEIGHT / 2;
+/** Scene units per real metre (tree height is the reference). */
+export const WORLD_UNITS_PER_METER = TREE_DISPLAY_HEIGHT / TREE_HEIGHT_METERS;
 /**
  * Reference square used to derive the lawn size (kept large so LAWN_HALF
  * stays at a readable prop density / working distance).
@@ -224,12 +231,14 @@ const TERRAIN_AMPLITUDE_CEILING = 70;
 
 /**
  * Optical-axis height above local terrain (not absolute world Y).
- * Min clears the body; max is well above the canopy so you can look down.
+ * Default is standing eye level (~1.8 m); min is a crouched walk (~1.1 m).
  */
-export const CAMERA_HOVER_MIN = BODY_HALF_HEIGHT + 4;
-export const CAMERA_HOVER_DEFAULT = TREE_DISPLAY_HEIGHT / 2;
-export const CAMERA_HOVER_MAX = TREE_DISPLAY_HEIGHT * 3.5;
-export const CAMERA_HOVER_STEP = 6;
+export const EYE_CROUCH_HEIGHT_METERS = 1.1;
+export const CAMERA_HOVER_CROUCH = WORLD_UNITS_PER_METER * EYE_CROUCH_HEIGHT_METERS;
+export const CAMERA_HOVER_MIN = CAMERA_HOVER_CROUCH;
+export const CAMERA_HOVER_DEFAULT = WORLD_UNITS_PER_METER * EYE_HEIGHT_METERS;
+export const CAMERA_HOVER_MAX = WORLD_UNITS_PER_METER * 12;
+export const CAMERA_HOVER_STEP = WORLD_UNITS_PER_METER * 0.1;
 export const CAMERA_HEIGHT_MIN = GROUND_Y + CAMERA_HOVER_MIN;
 export const CAMERA_HEIGHT_MAX = GROUND_Y + TERRAIN_AMPLITUDE_CEILING + CAMERA_HOVER_MAX;
 export const CAMERA_HEIGHT_DEFAULT = GROUND_Y + CAMERA_HOVER_DEFAULT;
@@ -255,24 +264,58 @@ export function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Worst-case body reach from the barrel-front pivot (longest zoom barrel). */
+function meadowPivotBodyReach() {
+  const barrelLength = zoomBarrelLength(FOCAL_LENGTH_LIMITS.max);
+  const bodyReach = barrelLength + LENS_ELEMENT_RX + CAMERA_BODY_BACK_OVERHANG;
+  const halfWidth = Math.max(BODY_HALF_DEPTH, BARREL_RADIUS);
+  return Math.hypot(bodyReach, halfWidth) + GROUND_EDGE_PAD;
+}
+
+/**
+ * Keep the aim pivot (barrel front) inside the meadow for any yaw. Inset uses
+ * the longest barrel so zooming while walking does not shrink the playable area.
+ */
+export function clampCameraPivot(
+  barrelFrontX: number,
+  lateralZ: number,
+  _focalLength: number,
+): { barrelFrontX: number; lateralZ: number } {
+  const limit = Math.max(0, LAWN_MESH_HALF - meadowPivotBodyReach());
+  return {
+    barrelFrontX: clamp(barrelFrontX, -limit, limit),
+    lateralZ: clamp(lateralZ, -limit, limit),
+  };
+}
+
+/** Sensor-plane X for a barrel-front pivot at the current zoom. */
+export function sensorXFromPivot(barrelFrontX: number, focalLength: number) {
+  return barrelFrontX + zoomBarrelLength(focalLength) + LENS_ELEMENT_RX;
+}
+
+/** Barrel-front pivot X for a sensor-plane pose at the current zoom. */
+export function pivotFromSensorX(sensorX: number, focalLength: number) {
+  return sensorX - zoomBarrelLength(focalLength) - LENS_ELEMENT_RX;
+}
+
 /**
  * Keep the camera body + barrel inside the visible meadow mesh for the
- * current zoom barrel length. `sensorX` is the sensor plane; the barrel
- * extends toward −X.
+ * current zoom. `sensorX` is the sensor plane; the clamp is yaw-agnostic
+ * via {@link clampCameraPivot}.
  */
 export function clampCameraToGroundGrid(
   sensorX: number,
   lateralZ: number,
   focalLength: number,
 ): { sensorX: number; lateralZ: number } {
-  const barrelLength = zoomBarrelLength(focalLength);
-  const halfZ = Math.max(BODY_HALF_DEPTH, BARREL_RADIUS) + GROUND_EDGE_PAD;
-  const minSensorX = -LAWN_MESH_HALF + GROUND_EDGE_PAD + barrelLength + LENS_ELEMENT_RX;
-  const maxSensorX = LAWN_MESH_HALF - GROUND_EDGE_PAD - CAMERA_BODY_BACK_OVERHANG;
-  const maxZ = LAWN_MESH_HALF - halfZ;
+  const pivot = clampCameraPivot(
+    pivotFromSensorX(sensorX, focalLength),
+    lateralZ,
+    focalLength,
+  );
   return {
-    sensorX: clamp(sensorX, minSensorX, Math.max(minSensorX, maxSensorX)),
-    lateralZ: clamp(lateralZ, -maxZ, maxZ),
+    sensorX: sensorXFromPivot(pivot.barrelFrontX, focalLength),
+    lateralZ: pivot.lateralZ,
   };
 }
 
@@ -295,10 +338,10 @@ export function focusDistanceSceneAtTravel(
 
 /**
  * Scene units per metre — anchored to tree height so a ~10 m tree matches
- * the drawn sprite. Focus metres then read correctly against the bench
+ * the drawn models. Focus metres then read correctly against the bench
  * (30 cm is next to the barrel; the near tree sits ~12 m out).
+ * {@link WORLD_UNITS_PER_METER} is defined with the tree scale constants.
  */
-export const WORLD_UNITS_PER_METER = TREE_DISPLAY_HEIGHT / TREE_HEIGHT_METERS;
 
 export function sceneToMeters(sceneUnits: number) {
   return sceneUnits / WORLD_UNITS_PER_METER;

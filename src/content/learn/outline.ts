@@ -1,4 +1,10 @@
-import { learnInteractivesHubCard } from './interactives/catalog';
+import {
+  getLearnInteractiveEntry,
+  learnInteractivePath,
+  learnInteractivesHubCard,
+} from './interactives/catalog';
+
+const fieldCameraEntry = getLearnInteractiveEntry('thin-lens-rays');
 
 export type LearnOutlineItem = {
   title: string;
@@ -30,6 +36,15 @@ export const learnOutline: LearnOutlineSection[] = [
         imageSrc: learnInteractivesHubCard.src,
         imageAlt: learnInteractivesHubCard.alt,
       },
+      ...(fieldCameraEntry
+        ? [{
+          title: fieldCameraEntry.title,
+          path: learnInteractivePath(fieldCameraEntry.id),
+          summary: fieldCameraEntry.summary,
+          imageSrc: fieldCameraEntry.screenshot.src,
+          imageAlt: fieldCameraEntry.screenshot.alt,
+        }]
+        : []),
     ],
   },
   {

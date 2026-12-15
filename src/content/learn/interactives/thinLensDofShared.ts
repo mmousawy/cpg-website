@@ -33,6 +33,78 @@ export const DOF_COC_MAGNITUDE_CAP = 1;
 export const SENSOR_CLIP_FAR = 32000;
 
 export const DOF_SHARP_COC_MM = FOCUS_BAND_COC_MM;
+
+/** Fully sharp within this axial distance of focus (metres). */
+export const DOF_FOCUS_PLANE_DEADBAND_M = 0.38;
+/** Additional metres beyond deadband where CoC eases in (avoids thin DOF lines on the lawn). */
+export const DOF_FOCUS_PLANE_RAMP_M = 1.15;
+
+/**
+ * Subject distance contract for the live sensor (postprocessing 6.39):
+ * - CoC pass: `length(viewPosition)` (scene units) via `CircleOfConfusionMaterial.focusDistance`
+ * - Right-click: `Raycaster` `hit.distance` (same units) → metres for the focus slider
+ * Do not use ground-plane or per-pixel lawn rays here; they desync pick distance from CoC.
+ */
+
+/** Baseline |ΔviewZ| (m) for same-surface scatter (slopes, gentle curvature). */
+export const DOF_DEPTH_SCATTER_MIN_ALLOW_M = 0.12;
+export const DOF_DEPTH_SCATTER_MAX_ALLOW_M = 0.65;
+/** Cap disk-based span so huge CoC does not open multi-metre cross-depth windows. */
+export const DOF_DEPTH_DISK_SPAN_CAP_M = 1.65;
+/** Minimum gather weight so silhouettes never go fully transparent. */
+export const DOF_DEPTH_GATHER_WEIGHT_FLOOR = 0.22;
+
+/**
+ * GLSL gather coherence (include after `<common>`). Near pass rejects samples
+ * farther than the center; far pass rejects nearer samples — no hard zero.
+ */
+export function bokehDepthGatherCoherenceGlsl(foreground: boolean): string {
+  const deltaM = foreground
+    ? 'float deltaM=max(0.0,(thinLensBokehViewZ(centerUv)-thinLensBokehViewZ(sampleUv))*metersPerScene);'
+    : 'float deltaM=max(0.0,(thinLensBokehViewZ(sampleUv)-thinLensBokehViewZ(centerUv))*metersPerScene);';
+  return `#include <packing>
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+uniform highp sampler2D depthBuffer;
+#else
+uniform mediump sampler2D depthBuffer;
+#endif
+uniform float cameraNear;
+uniform float cameraFar;
+uniform float metersPerScene;
+float thinLensBokehReadDepth(const in vec2 uv){
+#if DEPTH_PACKING == 3201
+float depth=unpackRGBAToDepth(texture2D(depthBuffer,uv));
+#else
+float depth=texture2D(depthBuffer,uv).r;
+#endif
+#if defined(USE_LOGARITHMIC_DEPTH_BUFFER) || defined(LOG_DEPTH)
+float d=pow(2.0,depth*log2(cameraFar+1.0))-1.0;
+float a=cameraFar/(cameraFar-cameraNear);
+float b=cameraFar*cameraNear/(cameraNear-cameraFar);
+depth=a+b/d;
+#elif defined(USE_REVERSED_DEPTH_BUFFER)
+depth=1.0-depth;
+#endif
+return depth;}
+float thinLensBokehViewZ(const in vec2 uv){
+float depth=thinLensBokehReadDepth(uv);
+#ifdef PERSPECTIVE_CAMERA
+return perspectiveDepthToViewZ(depth,cameraNear,cameraFar);
+#else
+return orthographicDepthToViewZ(depth,cameraNear,cameraFar);
+#endif
+}
+float depthGatherCoherence(vec2 centerUv,vec2 sampleUv,float centerPx){
+${deltaM}
+float t=clamp(centerPx/max(scale,1.0),0.0,1.0);
+float allowM=mix(${DOF_DEPTH_SCATTER_MIN_ALLOW_M},${DOF_DEPTH_SCATTER_MAX_ALLOW_M},t);
+float zAbs=max(abs(thinLensBokehViewZ(centerUv)),1.0e-3);
+float diskSpanM=clamp(centerPx,0.0,scale)*length(texelSize)*zAbs/max(metersPerScene,1.0e-6);
+allowM=max(allowM,min(diskSpanM*0.55,${DOF_DEPTH_DISK_SPAN_CAP_M}));
+float coh=1.0-smoothstep(allowM*0.4,allowM*1.05,deltaM);
+return mix(${DOF_DEPTH_GATHER_WEIGHT_FLOOR},1.0,coh);
+}`;
+}
 /**
  * Soft knee for CoC→blur strength (mm). Slightly open so mid-distance OOF
  * still has headroom before the physical far-field asymptote; paired with a
@@ -75,12 +147,11 @@ export function sensorExposureGrade(brightness: number): {
   brightnessOffset: number;
   contrast: number;
 } {
-  const brightnessOffset = brightness <= 0
-    ? -0.85
-    : Math.min(0.05, (brightness - 1) * 0.04);
-  const contrast = brightness <= 0
-    ? -0.2
-    : 0.1 + Math.max(0, brightness - 1) * 0.28;
+  if (brightness <= 0) {
+    return { brightnessOffset: -0.85, contrast: -0.2 };
+  }
+  const brightnessOffset = -0.06 + (brightness - 1) * 0.065;
+  const contrast = 0.04 + Math.max(0, brightness - 1) * 0.22;
   return { brightnessOffset, contrast };
 }
 

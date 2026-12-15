@@ -23,6 +23,84 @@ export type TreeModelUrl = (typeof TREE_MODEL_URLS)[number];
 
 export type ForestPropKind = 'tree' | 'shrub' | 'snag' | 'rock';
 
+/**
+ * Ground-plan half extents after {@link ThinLensWorld}'s uniform Y scale (feet on
+ * ground). Values from `pnpm measure:model-footprints` (GLB bounds + vertices).
+ *
+ * Trees store the full scaled XZ AABB; {@link ModelFootprint.trunkBand} shrinks
+ * toward the trunk because canopy dominates the mesh bounds.
+ */
+export type ModelFootprint = {
+  halfXPerHeight: number;
+  halfZPerHeight: number;
+  /** Multiply XZ half extents (trees ~0.26 for lower-trunk walk collision). */
+  trunkBand?: number;
+};
+
+/** Regenerate with `pnpm measure:model-footprints`. */
+export const MODEL_FOOTPRINTS: Record<TreeModelUrl, ModelFootprint> = {
+  '/learn/models/tree-oak-01.glb': {
+    halfXPerHeight: 0.4046,
+    halfZPerHeight: 0.2975,
+    trunkBand: 0.26,
+  },
+  '/learn/models/apple-tree.glb': {
+    halfXPerHeight: 0.4054,
+    halfZPerHeight: 0.3207,
+    trunkBand: 0.26,
+  },
+  '/learn/models/birch-tree.glb': {
+    halfXPerHeight: 0.2289,
+    halfZPerHeight: 0.2196,
+    trunkBand: 0.34,
+  },
+  '/learn/models/shade-tree.glb': {
+    halfXPerHeight: 0.3444,
+    halfZPerHeight: 0.3744,
+    trunkBand: 0.26,
+  },
+  '/learn/models/bush-round-01.glb': {
+    halfXPerHeight: 0.7497,
+    halfZPerHeight: 0.520,
+  },
+  '/learn/models/lineside-shrub.glb': {
+    halfXPerHeight: 0.5212,
+    halfZPerHeight: 0.5845,
+  },
+  '/learn/models/driftwood-snag.glb': {
+    halfXPerHeight: 2.5458,
+    halfZPerHeight: 1.2787,
+  },
+  '/learn/models/boulder.glb': {
+    halfXPerHeight: 0.8636,
+    halfZPerHeight: 0.73,
+  },
+  '/learn/models/field-boulder.glb': {
+    halfXPerHeight: 0.5635,
+    halfZPerHeight: 0.5451,
+  },
+  '/learn/models/landscape-boulder-01.glb': {
+    halfXPerHeight: 0.6006,
+    halfZPerHeight: 0.5962,
+  },
+};
+
+export function modelFootprintHalfExtents(
+  url: TreeModelUrl,
+  height: number,
+): { halfX: number; halfZ: number } {
+  const fp = MODEL_FOOTPRINTS[url];
+  const band = fp.trunkBand ?? 1;
+  const h = Math.max(height, 1e-3);
+  /** ~3 cm clearance, scales with prop. */
+  const pad = h * 0.004;
+  const minHalf = 2.8;
+  return {
+    halfX: Math.max(minHalf, h * fp.halfXPerHeight * band + pad),
+    halfZ: Math.max(minHalf, h * fp.halfZPerHeight * band + pad),
+  };
+}
+
 type ForestPropDef = {
   url: TreeModelUrl;
   kind: ForestPropKind;
@@ -126,6 +204,8 @@ export function buildRandomForestPoses(
       return dx * dx + dz * dz < 70 * 70;
     });
     if (blocked) continue;
+    /** Leave the dish rim and distant peaks as open ground. */
+    if (terrainOffsetY(worldX, lateralZ) > 96) continue;
 
     const def = pickPropDef(rand);
     /** Trees need more elbow room than rocks/shrubs. */

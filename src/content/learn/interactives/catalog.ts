@@ -14,7 +14,8 @@ export type LearnInteractiveCatalogEntry = {
   id: LearnInteractiveId;
   title: string;
   summary: string;
-  lessonSlug: string;
+  /** Parent lesson when the lab also appears in a slide deck. */
+  lessonSlug?: string;
   screenshot: LearnInteractiveScreenshot;
 };
 
@@ -49,13 +50,12 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
   },
   {
     id: 'thin-lens-rays',
-    title: 'Thin-lens ray playground',
+    title: 'Field camera',
     summary:
-      'A WebGL optical bench with three trees at different distances: drag trees and camera, watch the focus plane in the view frustum, and see depth of field through a second sensor camera.',
-    lessonSlug: 'physics-of-cameras',
+      'Walk a meadow in first person through a live viewfinder — aperture, shutter, ISO, and focus — or switch to a third-person optical bench with the sensor tucked in the corner.',
     screenshot: {
       src: '/learn/screenshots/thin-lens-rays.webp',
-      alt: 'Isometric thin-lens WebGL bench with trees and a live sensor camera preview',
+      alt: 'First-person live viewfinder over a meadow with camera exposure readouts',
     },
   },
 ];
@@ -89,6 +89,7 @@ export function learnInteractiveIdFromPath(pathname: string): LearnInteractiveId
     : null;
 }
 
-export function lessonTitleForInteractive(entry: LearnInteractiveCatalogEntry): string {
+export function lessonTitleForInteractive(entry: LearnInteractiveCatalogEntry): string | null {
+  if (!entry.lessonSlug) return null;
   return getLearnLessonBySlug(entry.lessonSlug)?.title ?? entry.lessonSlug;
 }
