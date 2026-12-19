@@ -14,9 +14,11 @@ import { learnInteractives } from '@/content/learn/interactives/registry';
 
 import {
   learnDesktopBodyPad,
+  learnDesktopPageGutter,
   learnMobileBelowHeadingIntro,
   learnMobileBodyPad,
   learnMobileScrollBottomPad,
+  learnWideColumnClass,
 } from './learnMobileChrome';
 import LearnInteractiveStandaloneMobileHeader from './LearnInteractiveStandaloneMobileHeader';
 import LearnScrollPane from './LearnScrollPane';
@@ -39,10 +41,14 @@ export default function LearnInteractiveStandalone({
   const lessonHref = lessonSlug ? `${routes.learn.url}/${lessonSlug}` : null;
   const lessonTitle = lessonTitleForInteractive(entry);
   const isFieldCamera = interactiveId === 'thin-lens-rays';
-  const contentMax = isFieldCamera ? 'max-w-7xl' : 'max-w-6xl';
+  const contentColumnClass = isFieldCamera
+    ? 'mx-auto w-full max-w-7xl'
+    : learnWideColumnClass;
 
   return (
-    <LearnScrollPane>
+    <LearnScrollPane
+      className={learnDesktopPageGutter}
+    >
       <LearnInteractiveStandaloneMobileHeader
         title={entry.title}
       />
@@ -51,15 +57,12 @@ export default function LearnInteractiveStandalone({
           learnMobileBodyPad,
           learnMobileBelowHeadingIntro,
           learnDesktopBodyPad,
-          'sm:px-6',
           learnMobileScrollBottomPad,
+          contentColumnClass,
         )}
       >
         <header
-          className={clsx(
-            'mx-auto mb-4 hidden w-full sm:mb-6 sm:block sm:px-6',
-            contentMax,
-          )}
+          className="mb-4 hidden sm:mb-6 sm:block"
         >
           <p
             className="text-sm font-medium text-foreground/60"
@@ -78,7 +81,7 @@ export default function LearnInteractiveStandalone({
               prefetch={false}
               className="text-primary hover:underline"
             >
-              Interactives
+              Interactive labs
             </Link>
           </p>
           <div
@@ -102,7 +105,7 @@ export default function LearnInteractiveStandalone({
         </header>
         {lessonHref && lessonTitle ? (
           <p
-            className={clsx('mx-auto mb-4 text-sm sm:hidden', contentMax)}
+            className="mb-4 text-sm sm:hidden"
           >
             <Link
               href={lessonHref}
@@ -114,10 +117,7 @@ export default function LearnInteractiveStandalone({
           </p>
         ) : null}
         <div
-          className={clsx(
-            'mx-auto flex w-full flex-col sm:px-6',
-            contentMax,
-          )}
+          className="flex w-full flex-col"
         >
           <Interactive />
         </div>

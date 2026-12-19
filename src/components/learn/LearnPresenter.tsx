@@ -18,10 +18,15 @@ import {
   previousSlideIndex,
   slideHash,
 } from '@/lib/learn/navigation';
+import { LEARN_PRESENTER_FULLSCREEN_CLASS } from '@/utils/learnPath';
 
 import ArrowLeftIcon from 'public/icons/arrow-left.svg';
 import ArrowRightIcon from 'public/icons/arrow-right.svg';
 
+import {
+  learnDesktopPageGutter,
+  learnWideColumnClass,
+} from './learnMobileChrome';
 import LearnMobileOutlineButton from './LearnMobileOutlineButton';
 import LearnMobilePageHeader from './LearnMobilePageHeader';
 import LearnScrollPane from './LearnScrollPane';
@@ -97,6 +102,21 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [goTo, slideCount]);
 
+  useEffect(() => {
+    const syncFullscreenClass = () => {
+      document.documentElement.classList.toggle(
+        LEARN_PRESENTER_FULLSCREEN_CLASS,
+        Boolean(document.fullscreenElement),
+      );
+    };
+    syncFullscreenClass();
+    document.addEventListener('fullscreenchange', syncFullscreenClass);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreenClass);
+      document.documentElement.classList.remove(LEARN_PRESENTER_FULLSCREEN_CLASS);
+    };
+  }, []);
+
   const toggleFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement) {
@@ -161,7 +181,7 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
       className="learn-presenter relative flex h-full min-h-0 flex-1 flex-col bg-background"
     >
       <LearnScrollPane
-        className="min-h-0 flex-1"
+        className={clsx('min-h-0 flex-1', learnDesktopPageGutter)}
       >
         {learnTopics ? (
           <LearnMobilePageHeader
@@ -175,7 +195,8 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
           <div
             key={index}
             className={clsx(
-              'learn-presenter-slide my-auto mx-auto flex w-full max-w-6xl flex-col px-0 py-6 sm:px-6 sm:py-8',
+              'learn-presenter-slide my-auto flex flex-col px-0 py-6 sm:py-8',
+              learnWideColumnClass,
               'max-sm:pb-[calc(var(--mobile-nav-offset,4.5rem)+5.25rem)]',
               !reduceMotion && 'motion-safe:animate-[learn-slide-in_0.2s_ease-out]',
             )}
@@ -201,6 +222,7 @@ export default function LearnPresenter({ lesson }: LearnPresenterProps) {
         <div
           className={clsx(
             'relative flex w-full items-center px-3 py-2.5',
+            learnWideColumnClass,
             mobileFloatingPillClassName,
             'sm:px-0',
           )}

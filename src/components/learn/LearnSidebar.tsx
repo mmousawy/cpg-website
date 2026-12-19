@@ -9,13 +9,20 @@ import LearnOutlineSections from './LearnOutlineSections';
 
 type LearnSidebarProps = {
   className?: string;
+  /** Lesson slug for outline highlight before navigation finishes. */
+  activeLessonSlug?: string | null;
   onNavigate?: () => void;
   onTopicChosen?: (slug: string) => void;
 };
 
-export default function LearnSidebar({ className, onNavigate, onTopicChosen }: LearnSidebarProps) {
+export default function LearnSidebar({
+  className,
+  activeLessonSlug: activeLessonSlugProp,
+  onNavigate,
+  onTopicChosen,
+}: LearnSidebarProps) {
   const pathname = usePathname();
-  const activeSlug = learnLessonSlugFromPath(pathname);
+  const activeSlug = activeLessonSlugProp ?? learnLessonSlugFromPath(pathname);
 
   return (
     <nav

@@ -35,6 +35,8 @@ export type LayeredPhotoSceneProps = {
   onFocusMarkChange?: (mark: LearnFocusMark) => void;
   /** Horizontal motion blur on birds (slow shutter → higher). */
   birdMotionBlurX?: number;
+  /** Vertical motion blur on the waterfall (slow shutter → higher). */
+  waterfallMotionBlurY?: number;
   /** Uniform softness (e.g. diffraction at f/11+). */
   diffractionBlur?: number;
 };
@@ -88,6 +90,7 @@ export default function LayeredPhotoScene({
   onFocusMarkChange,
   focusReveal = 0,
   birdMotionBlurX = 0,
+  waterfallMotionBlurY = 0,
   diffractionBlur = 0,
 }: LayeredPhotoSceneProps) {
   const uid = useId().replace(/:/g, '');
@@ -102,6 +105,7 @@ export default function LayeredPhotoScene({
   );
   const animatedBlurs = useAnimatedNumbers(blurs);
   const [animatedBirdBlur] = useAnimatedNumbers([birdMotionBlurX]);
+  const [animatedWaterfallBlur] = useAnimatedNumbers([waterfallMotionBlurY]);
   const [focusMark, setFocusMark] = useState({ ...DEFAULT_FOCUS_POINT, id: 0, rejected: false, holdWhite: false });
   const [focusMarkPhase, setFocusMarkPhase] = useState<'white' | 'green' | 'red' | 'hidden'>('hidden');
 
@@ -154,12 +158,13 @@ export default function LayeredPhotoScene({
   );
 
   const birdMotionFilterId = `learn-bird-motion-${uid}`;
+  const waterfallMotionFilterId = `learn-waterfall-motion-${uid}`;
 
   return (
     <svg
       viewBox="0 0 800 500"
       role="img"
-      aria-label="Layered landscape with a person in the foreground, illustrating exposure and depth of field"
+      aria-label="Layered landscape with a person in the foreground and a waterfall on the right, illustrating exposure and depth of field"
       className="h-full w-full cursor-pointer"
       onClick={handleSceneClick}
     >
@@ -190,6 +195,18 @@ export default function LayeredPhotoScene({
             stdDeviation={`${animatedBirdBlur} ${Math.min(2.2, animatedBirdBlur * 0.12)}`}
           />
         </filter>
+        <filter
+          id={waterfallMotionFilterId}
+          x="-50%"
+          y="-40%"
+          width="200%"
+          height="200%"
+          colorInterpolationFilters="sRGB"
+        >
+          <feGaussianBlur
+            stdDeviation={`${Math.min(1.4, animatedWaterfallBlur * 0.08)} ${animatedWaterfallBlur}`}
+          />
+        </filter>
         <LayeredSceneDefs
           uid={uid}
         />
@@ -199,6 +216,7 @@ export default function LayeredPhotoScene({
         uid={uid}
         layerFilters={layerFilters}
         birdMotionFilter={animatedBirdBlur > 0.08 ? `url(#${birdMotionFilterId})` : undefined}
+        waterfallMotionFilter={animatedWaterfallBlur > 0.08 ? `url(#${waterfallMotionFilterId})` : undefined}
         interactivePlanes
       />
     </svg>

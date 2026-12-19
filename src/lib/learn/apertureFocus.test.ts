@@ -26,7 +26,7 @@ describe('apertureFocus', () => {
     expect(apertureDiffractionBlurStd(LEARN_OPTIMAL_APERTURE_INDEX)).toBe(0);
     expect(apertureDiffractionBlurStd(0)).toBe(0);
     expect(apertureDiffractionBlurStd(7)).toBeGreaterThan(apertureDiffractionBlurStd(6));
-    expect(apertureDiffractionBlurStd(7)).toBeCloseTo(1.2);
+    expect(apertureDiffractionBlurStd(7)).toBeCloseTo(1);
   });
 
   it('vignettes widest at f/1.4 and clears by f/5.6', () => {

@@ -115,11 +115,11 @@ export function focusExposureCorrection(
 
 /** Hint for the exposure preview. Brighter and darker use the same distance from neutral. */
 export function exposureBaselineHint(delta: number, clipWhite: number, clipBlack: number): string {
-  if (clipWhite >= 0.97) return 'Clipped to white — blown highlights';
-  if (clipBlack >= 0.97) return 'Clipped to black — lost shadow detail';
-  if (delta > 0 && clipWhite > 0.18) return 'Brighter than a neutral baseline — highlights clipping';
-  if (delta < 0 && clipBlack > 0.18) return 'Darker than a neutral baseline — shadows clipping';
-  if (delta > 0.2) return 'Brighter than a neutral baseline';
-  if (delta < -0.2) return 'Darker than a neutral baseline';
+  if (clipWhite >= 0.97) return 'Highlights clipped to white';
+  if (clipBlack >= 0.97) return 'Shadows clipped to black';
+  if (delta > 0 && clipWhite > 0.18) return 'Too bright. Highlights clipping';
+  if (delta < 0 && clipBlack > 0.18) return 'Too dark. Shadows clipping';
+  if (delta > 0.2) return 'Brighter than neutral';
+  if (delta < -0.2) return 'Darker than neutral';
   return 'Near a neutral baseline';
 }

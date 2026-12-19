@@ -18,3 +18,21 @@ export const learnDesktopOverviewPad = 'sm:py-10';
 
 /** Desktop vertical padding for lesson / interactive panes. */
 export const learnDesktopBodyPad = 'sm:py-8';
+
+/** Horizontal padding on learn main scroll panes (desktop). */
+export const learnDesktopPageGutter = 'sm:px-8 lg:px-12';
+
+/** Centered column for overview, section landings, and learn home. */
+export const learnOverviewColumnClass = 'mx-auto w-full max-w-3xl';
+
+/** Centered column for lesson slides and standalone interactives. */
+export const learnWideColumnClass = 'mx-auto w-full max-w-6xl';
+
+/** Slide / page list row — index column fits at most two tabular digits. */
+export const learnSlideNavRowClass =
+  'grid w-full grid-cols-[2ch_minmax(0,1fr)] items-start gap-x-1.5 rounded-lg py-1.5 pr-2 pl-0 text-left text-sm transition-colors';
+
+export const learnSlideNavIndexClass =
+  'text-right font-(family-name:--font-geist-mono) text-xs leading-5 tabular-nums text-foreground/55';
+
+export const learnSlideNavLabelClass = 'min-w-0 leading-5';

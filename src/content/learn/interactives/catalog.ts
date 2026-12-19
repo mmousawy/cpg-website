@@ -17,6 +17,11 @@ export type LearnInteractiveCatalogEntry = {
   /** Parent lesson when the lab also appears in a slide deck. */
   lessonSlug?: string;
   screenshot: LearnInteractiveScreenshot;
+  /**
+   * When true, the lab stays reachable at its URL but Learn listings show
+   * it as Soon and do not link to it.
+   */
+  comingSoon?: boolean;
 };
 
 /** Overview card for the interactive hub (`/learn/interactives`). */
@@ -57,6 +62,7 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
       src: '/learn/screenshots/thin-lens-rays.webp',
       alt: 'First-person live viewfinder over a meadow with camera exposure readouts',
     },
+    comingSoon: true,
   },
 ];
 

@@ -1,7 +1,6 @@
 'use client';
 
 import clsx from 'clsx';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   useCallback,
@@ -9,13 +8,25 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type TransitionEvent as ReactTransitionEvent,
 } from 'react';
 
 import { routes } from '@/config/routes';
+import {
+  getDefaultLearnSidebarWidth,
+  LEARN_SIDEBAR_COLLAPSE_BELOW_PX,
+  LEARN_SIDEBAR_MAX_PX,
+  readLearnSidebarLayout,
+  writeLearnSidebarLayout,
+  type LearnSidebarLayoutState,
+} from '@/lib/learn/sidebarLayout';
 import { learnLessonSlugFromPath } from '@/lib/learn/lessonPath';
 
-import LearnLessonSlidesSidebar from './LearnLessonSlidesSidebar';
+import TocIcon from 'public/icons/toc.svg';
+
+import LearnSidebarChrome from './LearnSidebarChrome';
 import LearnMobileOutlineSheet, {
   type LearnMobileOutlineView,
 } from './LearnMobileOutlineSheet';
@@ -26,7 +37,14 @@ type LearnShellProps = {
   children: ReactNode;
 };
 
-const PANEL_MS = 300;
+const SIDEBAR_WIDTH_MS = 300;
+
+function initialSidebarLayout(): LearnSidebarLayoutState {
+  return {
+    collapsed: false,
+    width: getDefaultLearnSidebarWidth(),
+  };
+}
 
 export default function LearnShell({ children }: LearnShellProps) {
   const pathname = usePathname();
@@ -35,18 +53,165 @@ export default function LearnShell({ children }: LearnShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileView, setMobileView] = useState<LearnMobileOutlineView>('topics');
 
-  /** Lesson shown in the overlay. Set on topic click, before the page finishes loading. */
+  /** Lesson slug for sidebar heading / slide nav before navigation finishes. */
   const [panelSlug, setPanelSlug] = useState<string | null>(activeLessonSlug);
-  const [lessonPanelOpen, setLessonPanelOpen] = useState(() => Boolean(activeLessonSlug));
-  const openFrameRef = useRef(0);
+  const [sidebarLayout, setSidebarLayout] = useState(initialSidebarLayout);
+  const [sidebarDragging, setSidebarDragging] = useState(false);
+  /** Visible clip width while dragging or animating collapse; content keeps layout width. */
+  const [sidebarClipWidth, setSidebarClipWidth] = useState<number | null>(null);
+  const sidebarDragRef = useRef<{
+    startX: number;
+    startLayoutWidth: number;
+    layoutWidth: number;
+  } | null>(null);
+  const sidebarClipRef = useRef<number | null>(null);
+  const sidebarCollapsePendingRef = useRef(false);
+  const sidebarLayoutHydratedRef = useRef(false);
 
   useEffect(() => {
-    if (activeLessonSlug) {
-      setPanelSlug(activeLessonSlug);
-      setLessonPanelOpen(true);
+    const stored = readLearnSidebarLayout();
+    if (stored) {
+      setSidebarLayout(stored);
+    }
+    sidebarLayoutHydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!sidebarLayoutHydratedRef.current) {
       return;
     }
-    setLessonPanelOpen(false);
+    writeLearnSidebarLayout(sidebarLayout);
+  }, [sidebarLayout]);
+
+  const commitSidebarCollapse = useCallback(() => {
+    if (!sidebarCollapsePendingRef.current) {
+      return;
+    }
+    sidebarCollapsePendingRef.current = false;
+    setSidebarClipWidth(null);
+    setSidebarLayout({
+      collapsed: true,
+      width: getDefaultLearnSidebarWidth(),
+    });
+  }, []);
+
+  const startSidebarCollapseAnimation = useCallback((fromWidth: number) => {
+    sidebarCollapsePendingRef.current = true;
+    setSidebarClipWidth(fromWidth);
+    window.requestAnimationFrame(() => {
+      setSidebarClipWidth(0);
+    });
+    window.setTimeout(() => {
+      if (!sidebarCollapsePendingRef.current) {
+        return;
+      }
+      commitSidebarCollapse();
+    }, SIDEBAR_WIDTH_MS + 50);
+  }, [commitSidebarCollapse]);
+
+  const collapseSidebar = useCallback(() => {
+    if (sidebarLayout.collapsed) {
+      return;
+    }
+    startSidebarCollapseAnimation(sidebarLayout.width);
+  }, [sidebarLayout.collapsed, sidebarLayout.width, startSidebarCollapseAnimation]);
+
+  const expandSidebar = useCallback(() => {
+    sidebarCollapsePendingRef.current = false;
+    setSidebarClipWidth(null);
+    setSidebarLayout({
+      collapsed: false,
+      width: getDefaultLearnSidebarWidth(),
+    });
+  }, []);
+
+  const handleSidebarShellTransitionEnd = useCallback(
+    (event: ReactTransitionEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || event.propertyName !== 'width') {
+        return;
+      }
+      if (!sidebarCollapsePendingRef.current) {
+        return;
+      }
+      commitSidebarCollapse();
+    },
+    [commitSidebarCollapse],
+  );
+
+  const onSidebarResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (sidebarLayout.collapsed) {
+        return;
+      }
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      sidebarDragRef.current = {
+        startX: event.clientX,
+        startLayoutWidth: sidebarLayout.width,
+        layoutWidth: sidebarLayout.width,
+      };
+      sidebarClipRef.current = sidebarLayout.width;
+      setSidebarClipWidth(sidebarLayout.width);
+      setSidebarDragging(true);
+    },
+    [sidebarLayout.collapsed, sidebarLayout.width],
+  );
+
+  const onSidebarResizePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!sidebarDragRef.current) {
+      return;
+    }
+    const delta = event.clientX - sidebarDragRef.current.startX;
+    const next = Math.min(
+      LEARN_SIDEBAR_MAX_PX,
+      Math.max(0, sidebarDragRef.current.startLayoutWidth + delta),
+    );
+    if (next > sidebarDragRef.current.layoutWidth) {
+      sidebarDragRef.current.layoutWidth = next;
+      setSidebarLayout((prev) => ({
+        ...prev,
+        collapsed: false,
+        width: next,
+      }));
+    }
+    sidebarClipRef.current = next;
+    setSidebarClipWidth(next);
+  }, []);
+
+  const finishSidebarResize = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!sidebarDragRef.current) {
+        return;
+      }
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      sidebarDragRef.current = null;
+      setSidebarDragging(false);
+
+      const finalWidth = sidebarClipRef.current ?? sidebarLayout.width;
+
+      if (finalWidth < LEARN_SIDEBAR_COLLAPSE_BELOW_PX) {
+        startSidebarCollapseAnimation(finalWidth);
+        return;
+      }
+
+      const committedWidth = Math.min(
+        LEARN_SIDEBAR_MAX_PX,
+        Math.max(LEARN_SIDEBAR_COLLAPSE_BELOW_PX, finalWidth),
+      );
+      sidebarClipRef.current = null;
+      setSidebarClipWidth(null);
+      setSidebarLayout({
+        collapsed: false,
+        width: committedWidth,
+      });
+    },
+    [sidebarLayout.width, startSidebarCollapseAnimation],
+  );
+
+  useEffect(() => {
+    setPanelSlug(activeLessonSlug);
   }, [activeLessonSlug]);
 
   const openMenu = useCallback(() => {
@@ -58,40 +223,18 @@ export default function LearnShell({ children }: LearnShellProps) {
     setMobileOpen(false);
   }, []);
 
-  const backToTopics = useCallback(() => {
-    setLessonPanelOpen(false);
-  }, []);
-
   const openLessonPanel = useCallback((slug: string) => {
     setPanelSlug(slug);
-    window.cancelAnimationFrame(openFrameRef.current);
-    setLessonPanelOpen((wasOpen) => {
-      if (wasOpen) {
-        return true;
-      }
-      openFrameRef.current = window.requestAnimationFrame(() => {
-        openFrameRef.current = window.requestAnimationFrame(() => {
-          setLessonPanelOpen(true);
-        });
-      });
-      return false;
-    });
   }, []);
 
-  useEffect(() => () => window.cancelAnimationFrame(openFrameRef.current), []);
-
-  const clearPanelSlugIfIdle = useCallback(() => {
-    if (activeLessonSlug) return;
-    setPanelSlug(null);
-  }, [activeLessonSlug]);
-
-  useEffect(() => {
-    if (lessonPanelOpen || activeLessonSlug || !panelSlug) return;
-    const timer = window.setTimeout(clearPanelSlugIfIdle, PANEL_MS + 50);
-    return () => window.clearTimeout(timer);
-  }, [lessonPanelOpen, activeLessonSlug, panelSlug, clearPanelSlugIfIdle]);
-
   const topicsValue = useMemo(() => ({ openMenu }), [openMenu]);
+
+  const sidebarActiveLessonSlug = panelSlug ?? activeLessonSlug;
+
+  const sidebarContentWidth = sidebarLayout.width;
+  const sidebarShellWidth = sidebarLayout.collapsed
+    ? 0
+    : (sidebarClipWidth ?? sidebarLayout.width);
 
   return (
     <LearnTopicsContext.Provider
@@ -101,53 +244,81 @@ export default function LearnShell({ children }: LearnShellProps) {
         className="learn-shell flex h-full min-h-0 w-full flex-1 flex-col sm:flex-row"
       >
         <div
-          className="relative z-10 hidden w-56 shrink-0 overflow-hidden border-r border-border-color sm:block lg:w-64"
+          className={clsx(
+            'relative z-10 hidden shrink-0 overflow-hidden sm:block',
+            sidebarShellWidth > 0 && 'border-r border-border-color',
+            !sidebarDragging && 'transition-[width] duration-300 ease-in-out motion-reduce:transition-none',
+          )}
+          style={{ width: sidebarShellWidth }}
+          onTransitionEnd={handleSidebarShellTransitionEnd}
         >
           <aside
-            className="absolute inset-0 overflow-y-auto bg-background-light px-3 py-4"
-            aria-hidden={lessonPanelOpen}
-            inert={lessonPanelOpen ? true : undefined}
+            className="absolute top-0 bottom-0 left-0 flex flex-col overflow-hidden bg-background-light"
+            style={{ width: sidebarContentWidth }}
+            aria-hidden={sidebarLayout.collapsed}
+            inert={sidebarLayout.collapsed ? true : undefined}
           >
-            <Link
-              href={routes.learn.url}
-              prefetch={false}
-              tabIndex={lessonPanelOpen ? -1 : undefined}
-              className={clsx(
-                'mb-4 block rounded-lg px-2 py-1 font-heading text-base font-semibold transition-colors',
-                onLearnOverview
-                  ? 'text-primary'
-                  : 'text-foreground hover:text-primary',
-              )}
-              aria-current={onLearnOverview ? 'page' : undefined}
+            {!sidebarLayout.collapsed ? (
+              <LearnSidebarChrome
+                onLearnOverview={onLearnOverview}
+                onCollapse={collapseSidebar}
+              />
+            ) : null}
+            <div
+              className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+              aria-hidden={sidebarLayout.collapsed}
             >
-              {routes.learn.label}
-            </Link>
-            <LearnSidebar
-              onTopicChosen={openLessonPanel}
-            />
+              <LearnSidebar
+                activeLessonSlug={sidebarActiveLessonSlug}
+                onTopicChosen={openLessonPanel}
+              />
+            </div>
           </aside>
 
-          <div
-            className={clsx(
-              'pointer-events-none absolute inset-0 z-10 bg-black/45 transition-opacity duration-300 ease-out motion-reduce:transition-none',
-              lessonPanelOpen ? 'opacity-100' : 'opacity-0',
-            )}
-            aria-hidden
-          />
-
-          {panelSlug ? (
-            <LearnLessonSlidesSidebar
-              slug={panelSlug}
-              open={lessonPanelOpen}
-              onBack={backToTopics}
-              onClosed={clearPanelSlugIfIdle}
+          {!sidebarLayout.collapsed && sidebarShellWidth > 0 ? (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize learn sidebar"
+              aria-valuemin={LEARN_SIDEBAR_COLLAPSE_BELOW_PX}
+              aria-valuemax={LEARN_SIDEBAR_MAX_PX}
+              aria-valuenow={Math.round(sidebarShellWidth)}
+              tabIndex={-1}
+              onPointerDown={onSidebarResizePointerDown}
+              onPointerMove={onSidebarResizePointerMove}
+              onPointerUp={finishSidebarResize}
+              onPointerCancel={finishSidebarResize}
+              className={clsx(
+                'absolute top-0 right-0 z-30 h-full w-2 translate-x-1/2 cursor-col-resize touch-none',
+                'after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2',
+                'after:bg-transparent after:transition-colors hover:after:bg-border-color-strong',
+                sidebarDragging && 'after:bg-border-color-strong',
+              )}
             />
           ) : null}
+
         </div>
 
         <div
           className="relative z-0 flex min-h-0 min-w-0 flex-1 flex-col sm:overflow-hidden"
         >
+          {sidebarLayout.collapsed ? (
+            <button
+              type="button"
+              onClick={expandSidebar}
+              className={clsx(
+                'absolute top-3 left-3 z-20 hidden items-center justify-center rounded-lg sm:flex',
+                'size-10 border border-border-color bg-background-light text-foreground/80 shadow-sm',
+                'transition-colors hover:bg-background-medium hover:text-foreground',
+              )}
+              aria-label="Expand learn sidebar"
+            >
+              <TocIcon
+                className="size-5 shrink-0 fill-current"
+                aria-hidden
+              />
+            </button>
+          ) : null}
           {children}
         </div>
       </div>

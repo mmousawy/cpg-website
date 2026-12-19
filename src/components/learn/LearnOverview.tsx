@@ -5,9 +5,11 @@ import { learnInteractivesHubPath } from '@/content/learn/interactives/catalog';
 
 import {
   learnDesktopOverviewPad,
+  learnDesktopPageGutter,
   learnMobileBelowHeadingIntro,
   learnMobileBodyPad,
   learnMobileScrollBottomPad,
+  learnOverviewColumnClass,
 } from './learnMobileChrome';
 import LearnMobileNavHeader from './LearnMobileNavHeader';
 import LearnOutlineSections from './LearnOutlineSections';
@@ -16,7 +18,7 @@ import LearnScrollPane from './LearnScrollPane';
 export default function LearnOverview() {
   return (
     <LearnScrollPane
-      className="sm:px-8 lg:px-12"
+      className={learnDesktopPageGutter}
     >
       <LearnMobileNavHeader
         title="Learn"
@@ -27,10 +29,11 @@ export default function LearnOverview() {
           learnMobileBelowHeadingIntro,
           learnDesktopOverviewPad,
           learnMobileScrollBottomPad,
+          learnOverviewColumnClass,
         )}
       >
         <header
-          className="mb-8 hidden max-w-3xl sm:block"
+          className="mb-8 hidden sm:block"
         >
           <h1
             className="font-heading text-3xl font-semibold text-foreground sm:text-4xl"
@@ -54,7 +57,7 @@ export default function LearnOverview() {
           </p>
         </header>
         <p
-          className="mb-6 max-w-3xl text-base leading-relaxed text-foreground/80 sm:hidden"
+          className="mb-6 text-base leading-relaxed text-foreground/80 sm:hidden"
         >
           Photography topics for meetups or self-study. Open a topic to present, or try{' '}
           <Link
@@ -66,13 +69,9 @@ export default function LearnOverview() {
           </Link>
           .
         </p>
-        <div
-          className="max-w-3xl"
-        >
-          <LearnOutlineSections
-            variant="overview"
-          />
-        </div>
+        <LearnOutlineSections
+          variant="overview"
+        />
       </div>
     </LearnScrollPane>
   );

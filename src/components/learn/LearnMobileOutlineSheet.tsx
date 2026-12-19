@@ -11,6 +11,11 @@ import { learnSlideNavLabel } from '@/lib/learn/slideLabel';
 
 import ArrowLeftIcon from 'public/icons/arrow-left.svg';
 
+import {
+  learnSlideNavIndexClass,
+  learnSlideNavLabelClass,
+  learnSlideNavRowClass,
+} from './learnMobileChrome';
 import LearnSidebar from './LearnSidebar';
 
 export type LearnMobileOutlineView = 'topics' | 'pages';
@@ -76,7 +81,7 @@ export default function LearnMobileOutlineSheet({
               className="flex flex-col gap-0.5"
             >
               {lesson.slides.map((entry, slideIndex) => {
-                const isActive = slideIndex === activeIndex;
+                const isActive = activeIndex !== null && slideIndex === activeIndex;
                 const label = learnSlideNavLabel(entry, slideIndex);
                 return (
                   <li
@@ -86,7 +91,8 @@ export default function LearnMobileOutlineSheet({
                       type="button"
                       onClick={() => goToSlide(slideIndex)}
                       className={clsx(
-                        'grid w-full grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-2 rounded-lg py-2 pr-2 pl-1 text-left text-sm transition-colors',
+                        learnSlideNavRowClass,
+                        'py-2',
                         isActive
                           ? 'bg-primary/15 font-medium text-primary'
                           : 'text-foreground hover:bg-background-medium',
@@ -94,13 +100,13 @@ export default function LearnMobileOutlineSheet({
                       aria-current={isActive ? 'step' : undefined}
                     >
                       <span
-                        className="pt-px text-right font-(family-name:--font-geist-mono) text-xs leading-5 text-foreground/55 tabular-nums"
+                        className={learnSlideNavIndexClass}
                         aria-hidden
                       >
                         {slideIndex + 1}
                       </span>
                       <span
-                        className="min-w-0 leading-5"
+                        className={learnSlideNavLabelClass}
                       >
                         {label}
                       </span>

@@ -19,38 +19,72 @@ export default function LearnInteractiveCatalogCard({
   const lessonHref = entry.lessonSlug
     ? `${routes.learn.url}/${entry.lessonSlug}`
     : null;
+  const comingSoon = Boolean(entry.comingSoon);
+
+  const body = (
+    <>
+      <LearnInteractivePreviewImage
+        src={entry.screenshot.src}
+        alt={entry.screenshot.alt}
+        variant="thumb"
+        priority={priorityImage}
+      />
+      <div
+        className="min-w-0 flex-1"
+      >
+        <span
+          className={
+            comingSoon
+              ? 'flex items-center justify-between gap-2 text-base font-medium text-foreground/45 sm:text-lg'
+              : 'text-base font-medium text-foreground transition-colors group-hover:text-primary sm:text-lg'
+          }
+        >
+          <span>{entry.title}</span>
+          {comingSoon ? (
+            <span
+              className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-foreground/40"
+            >
+              Soon
+            </span>
+          ) : null}
+        </span>
+        <p
+          className={
+            comingSoon
+              ? 'mt-1 text-sm leading-relaxed text-foreground/45'
+              : 'mt-1 text-sm leading-relaxed text-foreground/75'
+          }
+        >
+          {entry.summary}
+        </p>
+      </div>
+    </>
+  );
 
   return (
     <article
-      className="overflow-hidden rounded-xl border border-border-color bg-background-light transition-colors hover:border-primary/40"
+      className={
+        comingSoon
+          ? 'overflow-hidden rounded-xl border border-dashed border-border-color bg-background-light'
+          : 'overflow-hidden rounded-xl border border-border-color bg-background-light transition-colors hover:border-primary/40'
+      }
     >
-      <Link
-        href={learnInteractivePath(entry.id)}
-        prefetch={false}
-        className="group flex gap-3 px-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-4 sm:px-4 sm:py-4"
-      >
-        <LearnInteractivePreviewImage
-          src={entry.screenshot.src}
-          alt={entry.screenshot.alt}
-          variant="thumb"
-          priority={priorityImage}
-        />
+      {comingSoon ? (
         <div
-          className="min-w-0 flex-1"
+          className="flex gap-3 px-3 py-3 sm:gap-4 sm:px-4 sm:py-4"
         >
-          <span
-            className="text-base font-medium text-foreground transition-colors group-hover:text-primary sm:text-lg"
-          >
-            {entry.title}
-          </span>
-          <p
-            className="mt-1 text-sm leading-relaxed text-foreground/75"
-          >
-            {entry.summary}
-          </p>
+          {body}
         </div>
-      </Link>
-      {lessonHref && lessonTitle ? (
+      ) : (
+        <Link
+          href={learnInteractivePath(entry.id)}
+          prefetch={false}
+          className="group flex gap-3 px-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-4 sm:px-4 sm:py-4"
+        >
+          {body}
+        </Link>
+      )}
+      {!comingSoon && lessonHref && lessonTitle ? (
         <p
           className="border-t border-border-color px-3 py-2 text-sm text-foreground/55 sm:px-4"
         >

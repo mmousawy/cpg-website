@@ -903,6 +903,31 @@ html.learn-page .learn-shell {
   }
 }
 
+/* Lesson presenter browser fullscreen: slide only, no site chrome. */
+html.learn-presenter-fullscreen .app-site-header,
+html.learn-presenter-fullscreen .mobile-tab-bar-shell {
+  display: none !important;
+}
+
+html.learn-presenter-fullscreen .learn-shell > :first-child {
+  display: none !important;
+}
+
+html.learn-presenter-fullscreen .learn-presenter > footer {
+  display: none !important;
+}
+
+html.learn-presenter-fullscreen
+  .learn-presenter
+  .learn-scroll-pane
+  > div:has([data-sticky-page-heading]) {
+  display: none !important;
+}
+
+html.learn-presenter-fullscreen .learn-presenter .learn-presenter-slide {
+  padding-bottom: 1.5rem;
+}
+
 .learn-scroll-pane {
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;

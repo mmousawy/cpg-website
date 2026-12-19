@@ -4,7 +4,7 @@ export const LEARN_OPTIMAL_APERTURE_INDEX = 5;
 /** Index of f/5.6. Vignette is gone from this stop onward. */
 export const LEARN_VIGNETTE_CLEAR_APERTURE_INDEX = 4;
 
-const MAX_DIFFRACTION_BLUR = 1.2;
+const MAX_DIFFRACTION_BLUR = 1;
 
 /**
  * Shallow depth-of-field strength for apertures wider than f/8 (0 at f/8 and above).

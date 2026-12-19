@@ -158,43 +158,32 @@ function applyIrisKernels(effect: DepthOfFieldEffect, morph: number) {
   dofBokehIrisMorph.set(effect, morph);
 }
 
-const THIN_LENS_DOF_MARKER = 'thinLensDofExteriorV37';
-const THIN_LENS_BOKEH_MARKER = 'thinLensNearExteriorV37';
-const THIN_LENS_NEAR_FILL_MARKER = 'thinLensNearFillCopyV29';
-const THIN_LENS_FAR_FILL_MARKER = 'thinLensFarFillCopyV29';
-/** sRGB viewfinder clear (#51697c) — empty near plates read as this, not black. */
-const VIEWFINDER_CLEAR_GLSL = 'vec3(0.31764706,0.41176471,0.48627451)';
+const THIN_LENS_DOF_MARKER = 'thinLensDofVoxagonV43';
+const THIN_LENS_BOKEH_MARKER = 'thinLensNearVoxagonV43';
+const THIN_LENS_NEAR_FILL_MARKER = 'thinLensNearFillCopyV43';
+const THIN_LENS_FAR_FILL_MARKER = 'thinLensFarFillCopyV43';
 const NEAR_BASE_LOOPS = BOKEH_BASE_SAMPLES / 2;
 
 /**
- * RGB-only mix; near weights from raw CoC (not Kawase-blurred) so silhouettes
- * don't get a dark ring where blurred CoC overlaps sharp input.
+ * Near plate from Voxagon gather; mix from coverage alpha + local near CoC.
+ * Alpha≈0 skips empty plates (no blue wash).
  */
 const THIN_LENS_DOF_COMPOSITE = `#ifdef FRAMEBUFFER_PRECISION_HIGH
 uniform mediump sampler2D nearColorBuffer;uniform mediump sampler2D farColorBuffer;
 #else
 uniform lowp sampler2D nearColorBuffer;uniform lowp sampler2D farColorBuffer;
 #endif
-uniform lowp sampler2D farCoCBuffer;uniform lowp sampler2D nearCoCBuffer;uniform float scale;void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
+uniform lowp sampler2D farCoCBuffer;void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
 // ${THIN_LENS_DOF_MARKER}
-vec3 colorNear=texture2D(nearColorBuffer,uv).rgb;vec3 colorFar=texture2D(farColorBuffer,uv).rgb;
+vec4 nearSample=texture2D(nearColorBuffer,uv);vec3 colorFar=texture2D(farColorBuffer,uv).rgb;
 vec2 cocRaw=texture2D(farCoCBuffer,uv).rg;
 float farMix=smoothstep(0.018,0.38,cocRaw.g);
-float nearC=max(cocRaw.r,texture2D(nearCoCBuffer,uv).r);
-vec3 vfClear=${VIEWFINDER_CLEAR_GLSL};
-float nearLooksClear=1.0-step(0.08,length(colorNear-vfClear));
-float nearMix=smoothstep(0.006,0.24,nearC);
-nearMix=nearMix*nearMix*(3.0-2.0*nearMix);
-float bgPlate=(1.0-smoothstep(0.028,0.075,cocRaw.r))*(1.0-nearLooksClear);
-if(bgPlate>0.5){float effPx=0.0;vec2 suv;float sR;float distPx;int si;
-for(si=0;si<16;si+=1){float t=float(si)*0.39269908;float r=sqrt((float(si)+0.5)/16.0);vec2 k=vec2(cos(t),sin(t))*r;
-suv=clamp(uv-texelSize*scale*k,vec2(0.001),vec2(0.999));sR=texture2D(farCoCBuffer,suv).r*scale;distPx=scale*r;
-if(sR>0.32&&distPx<sR+1.05)effPx=max(effPx,sR);}
-nearMix=max(nearMix,smoothstep(0.55,4.2,effPx)*bgPlate);
-nearMix=max(nearMix,smoothstep(0.008,0.05,length(colorNear-inputColor.rgb))*bgPlate);}
-nearMix*=1.0-nearLooksClear;
+float nearLocal=smoothstep(0.006,0.24,cocRaw.r);
+nearLocal=nearLocal*nearLocal*(3.0-2.0*nearLocal);
+float nearMix=max(nearLocal,nearSample.a);
+nearMix*=step(0.004,nearSample.a);
 vec3 color=mix(inputColor.rgb,colorFar,farMix);
-color=mix(color,colorNear,nearMix);
+color=mix(color,nearSample.rgb,nearMix);
 outputColor=vec4(color,1.0);}`;
 
 const STOCK_BOKEH_FRAGMENT = `#ifdef FRAMEBUFFER_PRECISION_HIGH
@@ -236,10 +225,21 @@ function bokehSampleWeightAssign(
   return `${read}w=smoothstep(coc-2.0,coc+0.75,sCoC);w=max(w,${weightFloor});`;
 }
 
-/** Fill = pass through base gather (stock max-fill = floating highlight slabs). */
+/** Fill = RGBA copy (no plate-wide blur — that reads as fog). */
 const BOKEH_FILL_COPY_FRAGMENT = (marker: string) =>
   `// ${marker}
-varying vec2 vUv;uniform sampler2D inputBuffer;void main(){gl_FragColor=vec4(texture2D(inputBuffer,vUv).rgb,1.0);}`;
+varying vec2 vUv;uniform sampler2D inputBuffer;void main(){gl_FragColor=texture2D(inputBuffer,vUv);}`;
+
+/**
+ * Voxagon running-average on iris taps (raw CoC cover).
+ */
+const NEAR_VOXAGON_GATHER = `color=sharpColor.rgb;tot=1.0;hits=0.0;
+for(int i=0;i<${NEAR_BASE_LOOPS};++i){kernel=kernel64[i];
+uv=clamp(vUv+texelSize*scale*kernel.xy,vec2(0.001),vec2(0.999));sCoC=texture2D(cocBuffer,uv).r*scale;distPx=scale*length(kernel.xy);
+m=smoothstep(distPx-0.5,distPx+0.5,sCoC);color+=mix(color/max(tot,1.0e-3),texture2D(inputBuffer,uv).rgb,m);tot+=1.0;hits+=step(0.2,m)*m;
+uv=clamp(vUv+texelSize*scale*kernel.zw,vec2(0.001),vec2(0.999));sCoC=texture2D(cocBuffer,uv).r*scale;distPx=scale*length(kernel.zw);
+m=smoothstep(distPx-0.5,distPx+0.5,sCoC);color+=mix(color/max(tot,1.0e-3),texture2D(inputBuffer,uv).rgb,m);tot+=1.0;hits+=step(0.2,m)*m;}
+gl_FragColor=vec4(color/max(tot,1.0e-3),clamp(hits*0.35+step(0.5,coc)*0.25,0.0,1.0));`;
 
 function buildBokehBaseShader(
   cocChannel: 'r' | 'g',
@@ -255,32 +255,11 @@ function buildBokehBaseShader(
     );
   }
   const gatherReplaceFar = `vec4 acc=vec4(0.0);float wSum=0.0;float sCoC=0.0;float w=0.0;for(int i=0;i<${NEAR_BASE_LOOPS};++i){vec4 kernel=kernel64[i];vec2 uv=step*kernel.xy+vUv;${CLAMP_UV}vec4 s=texture2D(inputBuffer,uv);${weight}acc+=s*w;wSum+=w;uv=step*kernel.zw+vUv;${CLAMP_UV}s=texture2D(inputBuffer,uv);${weight}acc+=s*w;wSum+=w;}vec3 blurred=(acc/max(wSum,1.0e-3)).rgb;gl_FragColor=vec4(mix(sharpColor.rgb,blurred,blend),1.0);`;
-  const gatherReplaceNear = `float effCoc=0.0;vec2 suv;float sNear;float distPx;float spill=0.0;float spillGate=0.0;
-if(coc<1.15){for(int j=0;j<${NEAR_BASE_LOOPS};++j){vec4 k2=kernel64[j];
-suv=clamp(vUv-texelSize*scale*k2.xy,vec2(0.001),vec2(0.999));sNear=texture2D(cocBuffer,suv).r*scale;distPx=scale*length(k2.xy);
-if(sNear>0.32&&distPx<sNear+1.08)effCoc=max(effCoc,sNear);
-suv=clamp(vUv+texelSize*scale*k2.xy,vec2(0.001),vec2(0.999));sNear=texture2D(cocBuffer,suv).r*scale;distPx=scale*length(k2.xy);
-if(sNear>0.32&&distPx<sNear+1.08)effCoc=max(effCoc,sNear);
-suv=clamp(vUv-texelSize*scale*k2.zw,vec2(0.001),vec2(0.999));sNear=texture2D(cocBuffer,suv).r*scale;distPx=scale*length(k2.zw);
-if(sNear>0.32&&distPx<sNear+1.08)effCoc=max(effCoc,sNear);}
-spillGate=max(1.2,coc+1.0);spill=(1.0-step(0.7,coc))*step(spillGate,effCoc);}
-if(spill>0.5){vec2 gStep=texelSize*effCoc;vec4 acc=vec4(0.0);float wSum=0.0;float kr;float gw;vec2 uv;
-for(int i=0;i<${NEAR_BASE_LOOPS};++i){vec4 kernel=kernel64[i];
-uv=gStep*kernel.xy+vUv;${CLAMP_UV}kr=length(kernel.xy);gw=0.1+0.9*exp(-kr*kr*0.85);acc+=texture2D(inputBuffer,uv)*gw;wSum+=gw;
-uv=gStep*kernel.zw+vUv;${CLAMP_UV}kr=length(kernel.zw);gw=0.1+0.9*exp(-kr*kr*0.85);acc+=texture2D(inputBuffer,uv)*gw;wSum+=gw;}
-gl_FragColor=vec4(acc.rgb/max(wSum,1.0e-3),1.0);}
-else if(coc<0.35){gl_FragColor=vec4(sharpColor.rgb,1.0);}
-else{vec2 gStep=texelSize*coc;vec4 acc=vec4(0.0);float wSum=0.0;float sCoC;float w;vec2 uv;vec4 s;
-for(int i=0;i<${NEAR_BASE_LOOPS};++i){vec4 kernel=kernel64[i];
-uv=gStep*kernel.xy+vUv;${CLAMP_UV}s=texture2D(inputBuffer,uv);${weight}acc+=s*w;wSum+=w;
-uv=gStep*kernel.zw+vUv;${CLAMP_UV}s=texture2D(inputBuffer,uv);${weight}acc+=s*w;wSum+=w;}
-vec3 blurred=acc.rgb/max(wSum,1.0e-3);float blendFg=smoothstep(0.12,0.95,coc);
-gl_FragColor=vec4(mix(sharpColor.rgb,blurred,blendFg),1.0);}`;
   const gatherReplace = foregroundGather
-    ? gatherReplaceNear
+    ? NEAR_VOXAGON_GATHER
     : gatherReplaceFar;
   const cocEntry = foregroundGather
-    ? 'vec4 sharpColor=texture2D(inputBuffer,vUv);'
+    ? 'vec4 sharpColor=texture2D(inputBuffer,vUv);vec3 color;float tot;float hits;vec2 uv;float sCoC;float distPx;float m;vec4 kernel;'
     : `vec4 sharpColor=texture2D(inputBuffer,vUv);float blend=smoothstep(${blendKnee},coc);if(blend<1.0e-4){gl_FragColor=vec4(sharpColor.rgb,1.0);}else{`;
   let built = fragment
     .replace(
@@ -358,7 +337,6 @@ function ensureThinLensCocMaterial(
 function applyThinLensDofPatches(effect: DepthOfFieldEffect) {
   const dof = effect as DofPasses;
   const rawCoc = dof.renderTargetCoC.texture;
-  const blurredCoc = dof.renderTargetCoCBlurred.texture;
   const nearBase = dof.bokehNearBasePass.fullscreenMaterial;
   const farBase = dof.bokehFarBasePass.fullscreenMaterial;
   const nearFill = dof.bokehNearFillPass.fullscreenMaterial;
@@ -371,17 +349,14 @@ function applyThinLensDofPatches(effect: DepthOfFieldEffect) {
   farBase.needsUpdate = true;
   nearFill.needsUpdate = true;
   farFill.needsUpdate = true;
-  /** Raw CoC on near passes — Kawase blur smears defocus onto silhouettes (dark rim). */
+  /** Raw CoC for gather cover. */
   bindCocTexture(nearBase, rawCoc);
   bindCocTexture(nearFill, rawCoc);
   bindCocTexture(farBase, rawCoc);
   bindCocTexture(farFill, rawCoc);
   const uniforms = (effect as { uniforms?: Map<string, { value: unknown }> })
     .uniforms;
-  const nearCoC = uniforms?.get('nearCoCBuffer');
   const farCoC = uniforms?.get('farCoCBuffer');
-  /** Blurred near CoC widens composite mix past silhouettes; raw CoC stays on bokeh taps. */
-  if (nearCoC) nearCoC.value = blurredCoc;
   if (farCoC) farCoC.value = rawCoc;
   dof.setFragmentShader(THIN_LENS_DOF_COMPOSITE);
 }
