@@ -31,7 +31,7 @@ describe('learn interactives registry', () => {
 
   it('declares a screenshot for each catalog entry', () => {
     for (const entry of learnInteractiveCatalog) {
-      expect(entry.screenshot.src).toMatch(/^\/learn\/screenshots\/.+\.(webp|png|jpe?g)$/i);
+      expect(entry.screenshot.src).toMatch(/^\/learn\/screenshots\/.+\.(svg|webp|png|jpe?g)$/i);
       expect(entry.screenshot.alt.length).toBeGreaterThan(0);
     }
   });

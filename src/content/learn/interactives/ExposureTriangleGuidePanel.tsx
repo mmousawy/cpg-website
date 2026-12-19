@@ -1,7 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import LearnOutlineChevron from '@/components/learn/LearnOutlineChevron';
 import {
@@ -17,10 +17,11 @@ import {
 import { SHARP_BIRDS_SHUTTER_SEC } from '@/lib/learn/shutterMotionBlur';
 
 import CheckMiniSVG from 'public/icons/check-mini.svg';
+import PlusMiniSVG from 'public/icons/plus-mini.svg';
 import WarningMicroSVG from 'public/icons/warning-micro.svg';
 
 export type { ExposureTriangleGoalId } from '@/lib/learn/exposureTriangleGoals';
-export type ExposureGuideSectionId = 'aim' | 'aperture' | 'shutter' | 'iso';
+export type ExposureGuideSectionId = 'aim' | 'aperture' | 'shutter' | 'iso' | 'nd';
 
 type ExposureTriangleGuidePanelProps = {
   goal: ExposureTriangleGoalId;
@@ -32,6 +33,7 @@ type ExposureTriangleGuidePanelProps = {
   iso: number;
   exposureHint: string;
   focusPlane: LearnFocusPlane;
+  ndOn: boolean;
   activeControl: ExposureGuideSectionId | null;
 };
 
@@ -71,6 +73,16 @@ function isoNow(iso: number): string {
   return `ISO ${iso} is high. The preview will look brighter, and the grain will be easy to see.`;
 }
 
+function ndNow(ndOn: boolean, shutterSec: number): string {
+  if (ndOn) {
+    return 'ND32 is on. Five stops of light are cut, so a slow shutter can stay balanced instead of blowing the picture out.';
+  }
+  if (shutterSec > 1 / 15) {
+    return 'The shutter is slow enough that ND32 can keep this scene from going too bright. Put it on from the viewfinder.';
+  }
+  return 'ND32 stays in the bag until a slow shutter would otherwise overexpose the scene.';
+}
+
 function StatusMark({ tone }: { tone: 'ok' | 'warn' }) {
   if (tone === 'ok') {
     return (
@@ -85,6 +97,111 @@ function StatusMark({ tone }: { tone: 'ok' | 'warn' }) {
       className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
       aria-hidden
     />
+  );
+}
+
+function CollapseMark({ open }: { open: boolean }) {
+  if (open) {
+    return (
+      <svg
+        viewBox="0 0 20 20"
+        fill="currentColor"
+        className="mt-0.5 size-4 shrink-0 text-foreground/70"
+        aria-hidden
+      >
+        <path
+          d="M4.75 9.25a.75.75 0 0 0 0 1.5h10.5a.75.75 0 0 0 0-1.5H4.75Z"
+        />
+      </svg>
+    );
+  }
+  return (
+    <PlusMiniSVG
+      className="mt-0.5 size-4 shrink-0 text-foreground/70"
+      aria-hidden
+    />
+  );
+}
+
+function CollapsibleGuideCard({
+  id,
+  title,
+  open,
+  onToggle,
+  summary,
+  className,
+  scrollable = false,
+  children,
+}: {
+  id: string;
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  summary?: string;
+  className?: string;
+  scrollable?: boolean;
+  children: ReactNode;
+}) {
+  const headingId = `${id}-heading`;
+  const panelId = `${id}-panel`;
+
+  return (
+    <div
+      className={clsx(
+        'rounded-lg border border-border-color',
+        scrollable && 'flex max-h-none flex-col overflow-hidden lg:max-h-[22rem]',
+        className,
+      )}
+      aria-labelledby={headingId}
+    >
+      <button
+        type="button"
+        id={headingId}
+        className="flex w-full shrink-0 items-start justify-between gap-2 px-3 py-2.5 text-left"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={onToggle}
+      >
+        <span
+          className="min-w-0"
+        >
+          <span
+            className="block text-xs font-semibold uppercase tracking-wide text-foreground"
+          >
+            {title}
+          </span>
+          {!open && summary ? (
+            <span
+              className="mt-1 block text-xs leading-snug text-foreground/65"
+            >
+              {summary}
+            </span>
+          ) : null}
+        </span>
+        <CollapseMark
+          open={open}
+        />
+      </button>
+      <div
+        id={panelId}
+        className={clsx(
+          'grid min-h-0 transition-[grid-template-rows,opacity] duration-200 ease-in-out motion-reduce:transition-none',
+          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+          scrollable && open && 'flex-1',
+        )}
+        aria-hidden={!open}
+        inert={!open}
+      >
+        <div
+          className={clsx(
+            'min-h-0',
+            scrollable && open ? 'overflow-y-auto' : 'overflow-hidden',
+          )}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -114,24 +231,27 @@ function GoalRow({
 function ExposureGoalPicker({
   goal,
   onGoalChange,
+  open,
+  onToggle,
 }: {
   goal: ExposureTriangleGoalId;
   onGoalChange: (goal: ExposureTriangleGoalId) => void;
+  open: boolean;
+  onToggle: () => void;
 }) {
-  const headingId = useId();
+  const selectedGoal = EXPOSURE_TRIANGLE_GOALS.find((entry) => entry.id === goal);
+
   return (
-    <div
-      className="rounded-lg border border-border-color bg-background-light px-3 py-2.5"
-      aria-labelledby={headingId}
+    <CollapsibleGuideCard
+      id="learn-exposure-goal"
+      title="Goal"
+      open={open}
+      onToggle={onToggle}
+      summary={selectedGoal?.title}
+      className="bg-background-light"
     >
-      <p
-        id={headingId}
-        className="text-xs font-semibold uppercase tracking-wide text-foreground"
-      >
-        Goal
-      </p>
       <div
-        className="mt-2 flex flex-col gap-2"
+        className="flex flex-col gap-2 px-3 pb-2.5"
       >
         {EXPOSURE_TRIANGLE_GOALS.map((entry) => {
           const selected = goal === entry.id;
@@ -183,8 +303,13 @@ function ExposureGoalPicker({
           );
         })}
       </div>
-    </div>
+    </CollapsibleGuideCard>
   );
+}
+
+function checklistSummary(items: { ok: boolean }[]): string {
+  const met = items.filter((item) => item.ok).length;
+  return `${met} of ${items.length} checks met`;
 }
 
 function ExposureGoalChecklist({
@@ -194,6 +319,8 @@ function ExposureGoalChecklist({
   iso,
   exposureHint,
   focusPlane,
+  open,
+  onToggle,
 }: {
   goal: ExposureTriangleGoalId;
   fIndex: number;
@@ -201,6 +328,8 @@ function ExposureGoalChecklist({
   iso: number;
   exposureHint: string;
   focusPlane: LearnFocusPlane;
+  open: boolean;
+  onToggle: () => void;
 }) {
   const items = exposureChecklistForGoal(goal, {
     exposureHint,
@@ -211,36 +340,38 @@ function ExposureGoalChecklist({
   });
 
   return (
-    <div
-      className="mt-3 rounded-lg border border-border-color bg-background-light px-3 py-2.5"
-      aria-labelledby="learn-exposure-checklist-heading"
-      aria-describedby="learn-exposure-checklist-legend"
+    <CollapsibleGuideCard
+      id="learn-exposure-checklist"
+      title="Checklist"
+      open={open}
+      onToggle={onToggle}
+      summary={checklistSummary(items)}
+      className="mt-3 bg-background-light"
     >
-      <p
-        id="learn-exposure-checklist-heading"
-        className="text-xs font-semibold uppercase tracking-wide text-foreground"
+      <div
+        className="px-3 pb-2.5"
+        aria-describedby="learn-exposure-checklist-legend"
       >
-        Checklist
-      </p>
-      <p
-        id="learn-exposure-checklist-legend"
-        className="mt-1 text-xs leading-snug text-foreground/65"
-      >
-        Checks mean you meet the goal. Warnings mean you do not.
-      </p>
-      <ul
-        className="mt-2.5 flex flex-col gap-2 text-sm leading-relaxed text-foreground/85"
-      >
-        {items.map((item) => (
-          <GoalRow
-            key={item.id}
-            ok={item.ok}
-          >
-            {item.label}
-          </GoalRow>
-        ))}
-      </ul>
-    </div>
+        <p
+          id="learn-exposure-checklist-legend"
+          className="text-xs leading-snug text-foreground/65"
+        >
+          Checks mean you meet the goal. Warnings mean you do not.
+        </p>
+        <ul
+          className="mt-2.5 flex flex-col gap-2 text-sm leading-relaxed text-foreground/85"
+        >
+          {items.map((item) => (
+            <GoalRow
+              key={item.id}
+              ok={item.ok}
+            >
+              {item.label}
+            </GoalRow>
+          ))}
+        </ul>
+      </div>
+    </CollapsibleGuideCard>
   );
 }
 
@@ -336,18 +467,23 @@ export default function ExposureTriangleGuidePanel({
   iso,
   exposureHint,
   focusPlane,
+  ndOn,
   activeControl,
 }: ExposureTriangleGuidePanelProps) {
-  const headingId = useId();
+  const [goalOpen, setGoalOpen] = useState(true);
+  const [checklistOpen, setChecklistOpen] = useState(true);
+  const [controlsOpen, setControlsOpen] = useState(true);
   const [open, setOpen] = useState<Record<ExposureGuideSectionId, boolean>>({
     aim: false,
     aperture: false,
     shutter: false,
     iso: false,
+    nd: false,
   });
 
   useEffect(() => {
     if (!activeControl || activeControl === 'aim') return;
+    setControlsOpen(true);
     setOpen((current) => (
       current[activeControl] ? current : { ...current, [activeControl]: true }
     ));
@@ -362,17 +498,13 @@ export default function ExposureTriangleGuidePanel({
   return (
     <aside
       className="min-w-0 lg:w-80 lg:max-w-[min(100%,22rem)] lg:shrink-0"
-      aria-labelledby={headingId}
+      aria-label="Goal, checklist, and help"
     >
-      <p
-        id={headingId}
-        className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground"
-      >
-        Exposure guide
-      </p>
       <ExposureGoalPicker
         goal={goal}
         onGoalChange={onGoalChange}
+        open={goalOpen}
+        onToggle={() => setGoalOpen((current) => !current)}
       />
       <ExposureGoalChecklist
         goal={goal}
@@ -381,79 +513,108 @@ export default function ExposureTriangleGuidePanel({
         iso={iso}
         exposureHint={exposureHint}
         focusPlane={focusPlane}
+        open={checklistOpen}
+        onToggle={() => setChecklistOpen((current) => !current)}
       />
-      <div
-        className="mt-3 flex max-h-none flex-col rounded-lg border border-border-color lg:max-h-[22rem] lg:overflow-y-auto"
+      <CollapsibleGuideCard
+        id="learn-exposure-controls"
+        title="Help"
+        open={controlsOpen}
+        onToggle={() => setControlsOpen((current) => !current)}
+        className="mt-3"
+        scrollable
       >
-        <GuideSection
-          id="learn-exposure-guide-aim"
-          title="This goal"
-          open={open.aim}
-          onToggle={() => toggle('aim')}
+        <div
+          className="px-3"
         >
-          {aimCopy.paragraphs.map((paragraph) => (
-            <p
-              key={paragraph.slice(0, 40)}
-            >
-              {paragraph}
+          <GuideSection
+            id="learn-exposure-guide-aim"
+            title="This goal"
+            open={open.aim}
+            onToggle={() => toggle('aim')}
+          >
+            {aimCopy.paragraphs.map((paragraph) => (
+              <p
+                key={paragraph.slice(0, 40)}
+              >
+                {paragraph}
+              </p>
+            ))}
+          </GuideSection>
+          <GuideSection
+            id="learn-exposure-guide-aperture"
+            title="Aperture"
+            open={open.aperture}
+            onToggle={() => toggle('aperture')}
+          >
+            <p>
+              Aperture is how wide the lens opens, written as an f-number. A smaller number such as f/2.8 is a wider opening and lets in more light.
             </p>
-          ))}
-        </GuideSection>
-        <GuideSection
-          id="learn-exposure-guide-aperture"
-          title="Aperture"
-          open={open.aperture}
-          onToggle={() => toggle('aperture')}
-        >
-          <p>
-            Aperture is how wide the lens opens, written as an f-number. A smaller number such as f/2.8 is a wider opening and lets in more light.
-          </p>
-          <p>
-            Go wide when you want a soft background. Stop down toward f/8 when you want the subject and the hills sharp together. Past that, the picture can soften from diffraction, and you will need a slower shutter speed or a higher ISO.
-          </p>
-          <p
-            className="text-foreground"
+            <p>
+              Go wide when you want a soft background. Stop down toward f/8 when you want the subject and the hills sharp together. Past that, the picture can soften from diffraction, and you will need a slower shutter speed or a higher ISO.
+            </p>
+            <p
+              className="text-foreground"
+            >
+              {apertureNow(f, fIndex)}
+            </p>
+          </GuideSection>
+          <GuideSection
+            id="learn-exposure-guide-shutter"
+            title="Shutter speed"
+            open={open.shutter}
+            onToggle={() => toggle('shutter')}
           >
-            {apertureNow(f, fIndex)}
-          </p>
-        </GuideSection>
-        <GuideSection
-          id="learn-exposure-guide-shutter"
-          title="Shutter speed"
-          open={open.shutter}
-          onToggle={() => toggle('shutter')}
-        >
-          <p>
-            Shutter speed is how long the sensor collects light. A fast shutter speed freezes motion. A slow shutter speed blurs moving birds, and it also needs a steady camera.
-          </p>
-          <p>
-            In this scene, 1/500 is already fast enough for the birds. Anything slower makes them blurry. If the picture goes dark, open the aperture or raise ISO rather than slowing the shutter speed unless you want that blur.
-          </p>
-          <p
-            className="text-foreground"
+            <p>
+              Shutter speed is how long the sensor collects light. A fast shutter speed freezes motion. A slow shutter speed blurs moving birds, and it also needs a steady camera.
+            </p>
+            <p>
+              In this scene, 1/500 is already fast enough for the birds. Anything slower makes them blurry. If the picture goes dark, open the aperture or raise ISO rather than slowing the shutter speed unless you want that blur.
+            </p>
+            <p
+              className="text-foreground"
+            >
+              {shutterNow(shutterLabel, shutterSec)}
+            </p>
+          </GuideSection>
+          <GuideSection
+            id="learn-exposure-guide-iso"
+            title="ISO"
+            open={open.iso}
+            onToggle={() => toggle('iso')}
           >
-            {shutterNow(shutterLabel, shutterSec)}
-          </p>
-        </GuideSection>
-        <GuideSection
-          id="learn-exposure-guide-iso"
-          title="ISO"
-          open={open.iso}
-          onToggle={() => toggle('iso')}
-        >
-          <p>
-            ISO is how much the camera amplifies the light it already collected. Higher ISO brightens the picture and brings out noise, strongest in the shadows.
-          </p>
-          <p>
-            Go for the lowest ISO that still lets you keep the shutter speed you need. Then use aperture for the depth of field you want.
-          </p>
-          <p
-            className="text-foreground"
+            <p>
+              ISO is how much the camera amplifies the light it already collected. Higher ISO brightens the picture and brings out noise, strongest in the shadows.
+            </p>
+            <p>
+              Go for the lowest ISO that still lets you keep the shutter speed you need. Then use aperture for the depth of field you want.
+            </p>
+            <p
+              className="text-foreground"
+            >
+              {isoNow(iso)}
+            </p>
+          </GuideSection>
+          <GuideSection
+            id="learn-exposure-guide-nd"
+            title="ND filter"
+            open={open.nd}
+            onToggle={() => toggle('nd')}
           >
-            {isoNow(iso)}
-          </p>
-        </GuideSection>
-      </div>
+            <p>
+              A neutral density filter is dark glass that cuts light evenly across the frame. It does not change color. ND32 cuts five stops, so the sensor receives much less light.
+            </p>
+            <p>
+              Use it when you want a slow shutter speed, such as silky water, and the other controls cannot keep the picture from going too bright. In this scene it appears in the viewfinder once the shutter goes past 1/15.
+            </p>
+            <p
+              className="text-foreground"
+            >
+              {ndNow(ndOn, shutterSec)}
+            </p>
+          </GuideSection>
+        </div>
+      </CollapsibleGuideCard>
     </aside>
   );
 }

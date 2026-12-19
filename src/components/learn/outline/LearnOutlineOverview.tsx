@@ -5,7 +5,7 @@ import Link from 'next/link';
 
 import { learnOutline } from '@/content/learn/outline';
 
-import LearnInteractivePreviewImage from '../LearnInteractivePreviewImage';
+import LearnTopicIllustration from '../LearnTopicIllustration';
 
 import OutlineItemList from './OutlineItemList';
 import type { LearnOutlineSectionsProps } from './types';
@@ -30,17 +30,45 @@ export default function LearnOutlineOverview({
 
   return (
     <div
-      className="flex flex-col gap-8 sm:gap-10"
+      className="flex flex-col gap-10 sm:gap-12"
     >
       {learnOutline.map((section) => {
         const sectionActive = section.path
           ? pathname === section.path || pathname.startsWith(`${section.path}/`)
           : false;
 
+        const heading = (
+          <>
+            <LearnTopicIllustration
+              path={section.path}
+            />
+            <div
+              className="min-w-0 flex-1"
+            >
+              <h2
+                className={clsx(
+                  'font-heading text-xl font-semibold text-foreground transition-colors sm:text-2xl',
+                  section.path && 'group-hover:text-primary',
+                  sectionActive && 'text-primary',
+                )}
+              >
+                {section.title}
+              </h2>
+              {section.summary ? (
+                <p
+                  className="mt-1 text-sm leading-relaxed text-foreground/70 sm:text-base"
+                >
+                  {section.summary}
+                </p>
+              ) : null}
+            </div>
+          </>
+        );
+
         return (
           <section
             key={section.title}
-            className="flex flex-col gap-1.5"
+            className="relative flex flex-col gap-3 before:absolute before:top-12 before:bottom-0 before:left-6 before:w-px before:bg-linear-to-b before:from-border-color before:to-background sm:before:top-14 sm:before:left-7"
           >
             {section.path ? (
               <Link
@@ -48,45 +76,22 @@ export default function LearnOutlineOverview({
                 prefetch={false}
                 onClick={() => onNavigate?.()}
                 className={clsx(
-                  'block rounded-lg border border-border-color bg-background-light transition-colors hover:border-primary/40 hover:bg-background-medium',
-                  section.imageSrc ? 'flex gap-3 px-3 py-3 sm:gap-4 sm:px-4 sm:py-4' : 'px-4 py-3',
-                  sectionActive && 'border-primary/50 bg-primary/10',
+                  'group flex items-start gap-3 rounded-lg outline-offset-4 sm:gap-4',
+                  sectionActive && 'text-primary',
                 )}
                 aria-current={sectionActive ? 'page' : undefined}
               >
-                {section.imageSrc ? (
-                  <LearnInteractivePreviewImage
-                    src={section.imageSrc}
-                    alt={section.imageAlt ?? section.title}
-                    variant="thumb"
-                  />
-                ) : null}
-                <div
-                  className={clsx('min-w-0', section.imageSrc && 'flex-1')}
-                >
-                  <span
-                    className="text-base font-medium text-foreground sm:text-lg"
-                  >
-                    {section.title}
-                  </span>
-                  {section.summary ? (
-                    <p
-                      className="mt-1 text-sm leading-relaxed text-foreground/75"
-                    >
-                      {section.summary}
-                    </p>
-                  ) : null}
-                </div>
+                {heading}
               </Link>
             ) : (
-              <p
-                className="text-sm font-semibold uppercase tracking-wide text-foreground sm:text-base"
+              <div
+                className="flex items-start gap-3 sm:gap-4"
               >
-                {section.title}
-              </p>
+                {heading}
+              </div>
             )}
             <ul
-              className="flex flex-col gap-2 sm:gap-3"
+              className="flex flex-col gap-2 pl-[3.75rem] sm:gap-2.5 sm:pl-[4.5rem]"
             >
               <OutlineItemList
                 section={section}

@@ -9,6 +9,11 @@ import {
   type LearnFocusPlane,
 } from '@/lib/learn/focusPlane';
 
+import {
+  WATERFALL_VARIANT,
+  type WaterfallVariant,
+} from '@/lib/learn/shutterMotionBlur';
+
 import { layeredPhotoSceneColors as sceneColors } from './layeredPhotoSceneColors';
 import { LayeredSceneDefs, LayeredSceneLayers } from './layeredSceneContent';
 import { useAnimatedNumbers } from './useAnimatedNumbers';
@@ -35,8 +40,12 @@ export type LayeredPhotoSceneProps = {
   onFocusMarkChange?: (mark: LearnFocusMark) => void;
   /** Horizontal motion blur on birds (slow shutter → higher). */
   birdMotionBlurX?: number;
-  /** Vertical motion blur on the waterfall (slow shutter → higher). */
-  waterfallMotionBlurY?: number;
+  /** Slight horizontal smear on clouds at long exposures. */
+  cloudMotionBlurX?: number;
+  /** Radial sway on grass, trees, and the person, pivoting at the base. */
+  foliageSwayDeg?: number;
+  /** Drawn waterfall look for the current shutter band. */
+  waterfallVariant?: WaterfallVariant;
   /** Uniform softness (e.g. diffraction at f/11+). */
   diffractionBlur?: number;
 };
@@ -90,7 +99,9 @@ export default function LayeredPhotoScene({
   onFocusMarkChange,
   focusReveal = 0,
   birdMotionBlurX = 0,
-  waterfallMotionBlurY = 0,
+  cloudMotionBlurX = 0,
+  foliageSwayDeg = 0,
+  waterfallVariant = WATERFALL_VARIANT.textured,
   diffractionBlur = 0,
 }: LayeredPhotoSceneProps) {
   const uid = useId().replace(/:/g, '');
@@ -105,7 +116,8 @@ export default function LayeredPhotoScene({
   );
   const animatedBlurs = useAnimatedNumbers(blurs);
   const [animatedBirdBlur] = useAnimatedNumbers([birdMotionBlurX]);
-  const [animatedWaterfallBlur] = useAnimatedNumbers([waterfallMotionBlurY]);
+  const [animatedCloudBlur] = useAnimatedNumbers([cloudMotionBlurX]);
+  const [animatedFoliageSway] = useAnimatedNumbers([foliageSwayDeg]);
   const [focusMark, setFocusMark] = useState({ ...DEFAULT_FOCUS_POINT, id: 0, rejected: false, holdWhite: false });
   const [focusMarkPhase, setFocusMarkPhase] = useState<'white' | 'green' | 'red' | 'hidden'>('hidden');
 
@@ -158,7 +170,7 @@ export default function LayeredPhotoScene({
   );
 
   const birdMotionFilterId = `learn-bird-motion-${uid}`;
-  const waterfallMotionFilterId = `learn-waterfall-motion-${uid}`;
+  const cloudMotionFilterId = `learn-cloud-motion-${uid}`;
 
   return (
     <svg
@@ -196,15 +208,15 @@ export default function LayeredPhotoScene({
           />
         </filter>
         <filter
-          id={waterfallMotionFilterId}
-          x="-50%"
-          y="-40%"
-          width="200%"
-          height="200%"
+          id={cloudMotionFilterId}
+          x="-40%"
+          y="-30%"
+          width="180%"
+          height="160%"
           colorInterpolationFilters="sRGB"
         >
           <feGaussianBlur
-            stdDeviation={`${Math.min(1.4, animatedWaterfallBlur * 0.08)} ${animatedWaterfallBlur}`}
+            stdDeviation={`${animatedCloudBlur} ${Math.min(1.1, animatedCloudBlur * 0.18)}`}
           />
         </filter>
         <LayeredSceneDefs
@@ -216,7 +228,9 @@ export default function LayeredPhotoScene({
         uid={uid}
         layerFilters={layerFilters}
         birdMotionFilter={animatedBirdBlur > 0.08 ? `url(#${birdMotionFilterId})` : undefined}
-        waterfallMotionFilter={animatedWaterfallBlur > 0.08 ? `url(#${waterfallMotionFilterId})` : undefined}
+        cloudMotionFilter={animatedCloudBlur > 0.08 ? `url(#${cloudMotionFilterId})` : undefined}
+        foliageSwayDeg={animatedFoliageSway}
+        waterfallVariant={waterfallVariant}
         interactivePlanes
       />
     </svg>

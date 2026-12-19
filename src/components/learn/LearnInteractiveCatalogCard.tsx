@@ -5,6 +5,7 @@ import type { LearnInteractiveCatalogEntry } from '@/content/learn/interactives/
 import { learnInteractivePath, lessonTitleForInteractive } from '@/content/learn/interactives/catalog';
 
 import LearnInteractivePreviewImage from './LearnInteractivePreviewImage';
+import LearnSoonBadge from './LearnSoonBadge';
 
 type LearnInteractiveCatalogCardProps = {
   entry: LearnInteractiveCatalogEntry;
@@ -35,17 +36,13 @@ export default function LearnInteractiveCatalogCard({
         <span
           className={
             comingSoon
-              ? 'flex items-center justify-between gap-2 text-base font-medium text-foreground/45 sm:text-lg'
+              ? 'inline-flex flex-wrap items-center gap-1.5 text-base font-medium text-foreground/45 sm:text-lg'
               : 'text-base font-medium text-foreground transition-colors group-hover:text-primary sm:text-lg'
           }
         >
           <span>{entry.title}</span>
           {comingSoon ? (
-            <span
-              className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-foreground/40"
-            >
-              Soon
-            </span>
+            <LearnSoonBadge />
           ) : null}
         </span>
         <p

@@ -1,6 +1,12 @@
 'use client';
 
+import type { ReactNode } from 'react';
+
 import type { LearnFocusPlane } from '@/lib/learn/focusPlane';
+import {
+  WATERFALL_VARIANT,
+  type WaterfallVariant,
+} from '@/lib/learn/shutterMotionBlur';
 
 import { layeredPhotoSceneColors as sceneColors } from './layeredPhotoSceneColors';
 import {
@@ -28,6 +34,99 @@ export const LAYERED_SCENE_SUBJECT = {
 const GULL_PAIRS: { x: number; y: number; scale: number }[] = [
   { x: 128, y: 124, scale: 0.065 },
   { x: 172, y: 134, scale: 0.085 },
+];
+
+const SKY_CLOUDS: {
+  body: string;
+  shade?: string;
+  light?: string;
+  opacity?: number;
+  shadeOpacity?: number;
+  lightOpacity?: number;
+}[] = [
+  {
+    body: `M36 134
+      C44 124 58 114 78 118
+      C90 106 112 100 132 110
+      C146 100 170 102 186 114
+      C206 108 228 116 230 128
+      C236 138 220 146 198 148
+      C160 154 108 154 70 146
+      C46 142 30 142 36 134
+      Z`,
+    shade: `M72 136
+      C104 130 148 130 188 136
+      C160 146 104 148 72 136
+      Z`,
+    light: `M96 118
+      C116 110 140 112 154 122
+      C136 118 114 118 96 118
+      Z`,
+    opacity: 0.9,
+    shadeOpacity: 0.26,
+    lightOpacity: 0.5,
+  },
+  {
+    body: `M242 144
+      C246 122 258 108 278 112
+      C284 90 308 68 334 80
+      C342 58 378 54 400 76
+      C418 64 448 70 456 90
+      C478 86 496 102 488 120
+      C504 130 492 148 470 150
+      C428 160 352 162 300 154
+      C264 150 238 154 242 144
+      Z`,
+    shade: `M286 140
+      C326 132 378 132 428 140
+      C392 152 328 154 286 140
+      Z`,
+    light: `M332 88
+      C354 74 384 76 400 92
+      C378 86 352 86 332 88
+      Z`,
+    shadeOpacity: 0.3,
+    lightOpacity: 0.58,
+  },
+  {
+    body: `M154 58
+      C162 46 180 42 194 50
+      C204 40 226 42 232 54
+      C244 56 246 68 234 72
+      C214 78 182 76 166 68
+      C154 64 148 62 154 58
+      Z`,
+    shade: `M176 64
+      C194 60 214 60 228 66
+      C210 72 188 72 176 64
+      Z`,
+    opacity: 0.8,
+    shadeOpacity: 0.22,
+  },
+  {
+    body: `M312 34
+      C348 26 392 24 434 30
+      C462 34 488 32 514 28
+      C498 40 462 44 424 42
+      C376 40 338 42 312 34
+      Z`,
+    opacity: 0.7,
+  },
+  {
+    body: `M548 96
+      C556 86 572 80 586 86
+      C596 76 616 78 624 88
+      C638 90 642 102 630 106
+      C610 112 576 112 560 104
+      C548 100 542 100 548 96
+      Z`,
+    shade: `M566 100
+      C584 96 606 96 620 102
+      C602 108 580 108 566 100
+      Z`,
+    opacity: 0.86,
+    shadeOpacity: 0.22,
+  },
 ];
 
 const GRASS_TUFT_SHAPES = [
@@ -103,6 +202,67 @@ const GRASS_TUFT_SHAPES = [
   },
 ] as const;
 
+const FOLIAGE_SWAY_STEPS = [-1, -0.66, -0.33, 0, 0.33, 0.66, 1] as const;
+
+function foliageSwayOpacity(step: number): number {
+  const mag = Math.abs(step);
+  if (mag < 0.01) return 0.22;
+  if (mag < 0.5) return 0.16;
+  if (mag < 0.85) return 0.13;
+  return 0.1;
+}
+
+function swayGhostOpacity(step: number, solidCore: boolean): number {
+  const mag = Math.abs(step);
+  if (solidCore) {
+    if (mag < 0.5) return 0.18;
+    if (mag < 0.85) return 0.12;
+    return 0.08;
+  }
+  if (mag < 0.5) return 0.22;
+  if (mag < 0.85) return 0.16;
+  return 0.12;
+}
+
+/** Radial motion blur: copies rotate around the planted base. */
+function SwayBlur({
+  pivotX,
+  pivotY,
+  swayDeg,
+  solidCore = false,
+  children,
+}: {
+  pivotX: number;
+  pivotY: number;
+  swayDeg: number;
+  /** Keep the original shape readable while ghosts fan around it. */
+  solidCore?: boolean;
+  children: ReactNode;
+}) {
+  if (swayDeg < 0.12) {
+    return children;
+  }
+
+  const steps = solidCore
+    ? FOLIAGE_SWAY_STEPS.filter((step) => step !== 0)
+    : FOLIAGE_SWAY_STEPS;
+
+  return (
+    <g>
+      {steps.map((step) => (
+        <g
+          key={step}
+          transform={`rotate(${step * swayDeg} ${pivotX} ${pivotY})`}
+          opacity={solidCore ? swayGhostOpacity(step, true) : foliageSwayOpacity(step)}
+        >
+          {children}
+        </g>
+      ))}
+      {solidCore ? children : null}
+    </g>
+  );
+}
+
 /** Cartoony grass tuft: one pointed shape rising from a shared base. */
 function GrassTuft({
   x,
@@ -112,6 +272,7 @@ function GrassTuft({
   flip = false,
   fill,
   shade,
+  swayDeg = 0,
 }: {
   x: number;
   y: number;
@@ -120,8 +281,130 @@ function GrassTuft({
   flip?: boolean;
   fill: string;
   shade: string;
+  swayDeg?: number;
 }) {
   const shape = GRASS_TUFT_SHAPES[variant];
+  const facing = flip ? -scale : scale;
+  return (
+    <g
+      transform={`translate(${x} ${y})`}
+    >
+      <SwayBlur
+        pivotX={0}
+        pivotY={0}
+        swayDeg={swayDeg}
+        solidCore
+      >
+        <g
+          transform={`scale(${facing} ${scale})`}
+        >
+          <path
+            d={shape.body}
+            fill={fill}
+          />
+          <path
+            d={shape.body}
+            fill={shade}
+            opacity="0.28"
+          />
+          <path
+            d={shape.shade}
+            fill={shade}
+            opacity="0.42"
+          />
+        </g>
+      </SwayBlur>
+    </g>
+  );
+}
+
+const LAKE_ROCK_SHAPES = [
+  {
+    body: `M-17 3
+      C-19 -3 -15 -10 -8 -12
+      C-3 -16 6 -15 12 -11
+      C18 -8 19 1 15 5
+      C9 9 -9 8 -17 3
+      Z`,
+    shade: `M-17 3
+      C-8 8 8 8 14 5
+      C10 2 2 1 -6 2
+      C-12 3 -16 3 -17 3
+      Z`,
+    light: `M-10 -6
+      C-6 -10 2 -11 7 -8
+      C2 -8 -4 -7 -10 -6
+      Z`,
+  },
+  {
+    body: `M-12 3
+      C-15 -5 -12 -14 -4 -17
+      C3 -19 12 -14 14 -6
+      C15 1 12 6 6 7
+      C-2 8 -11 6 -12 3
+      Z`,
+    shade: `M-12 3
+      C-7 7 8 7 13 -3
+      C8 1 2 2 -4 2
+      C-9 2 -12 3 -12 3
+      Z`,
+    light: `M-6 -9
+      C-2 -14 5 -14 8 -10
+      C3 -11 -2 -10 -6 -9
+      Z`,
+  },
+  {
+    body: `M-18 3
+      C-20 -2 -16 -8 -9 -8
+      C-6 -14 2 -16 8 -11
+      C13 -13 19 -7 18 1
+      C18 6 10 9 1 8
+      C-9 8 -18 7 -18 3
+      Z`,
+    shade: `M-18 3
+      C-10 8 8 8 18 2
+      C12 4 4 4 -4 4
+      C-12 4 -17 3 -18 3
+      Z`,
+    light: `M-11 -4
+      C-7 -8 1 -9 6 -6
+      C1 -6 -5 -5 -11 -4
+      Z`,
+  },
+  {
+    body: `M-10 2
+      C-11 -4 -6 -9 1 -9
+      C7 -9 11 -4 10 2
+      C9 6 4 7 -1 7
+      C-6 7 -10 5 -10 2
+      Z`,
+    shade: `M-10 2
+      C-6 7 4 7 10 2
+      C6 4 1 4 -4 4
+      C-8 4 -10 3 -10 2
+      Z`,
+    light: `M-5 -4
+      C-2 -7 4 -7 6 -4
+      C2 -5 -1 -5 -5 -4
+      Z`,
+  },
+] as const;
+
+/** Cartoony shoreline rock with a darker base and a small top light. */
+function LakeRock({
+  x,
+  y,
+  scale = 1,
+  variant = 0,
+  flip = false,
+}: {
+  x: number;
+  y: number;
+  scale?: number;
+  variant?: 0 | 1 | 2 | 3;
+  flip?: boolean;
+}) {
+  const shape = LAKE_ROCK_SHAPES[variant];
   const facing = flip ? -scale : scale;
   return (
     <g
@@ -129,18 +412,776 @@ function GrassTuft({
     >
       <path
         d={shape.body}
-        fill={fill}
-      />
-      <path
-        d={shape.body}
-        fill={shade}
-        opacity="0.28"
+        fill={sceneColors.lakeRock}
       />
       <path
         d={shape.shade}
-        fill={shade}
-        opacity="0.42"
+        fill={sceneColors.lakeRockShade}
+        opacity="0.45"
       />
+      <path
+        d={shape.light}
+        fill={sceneColors.lakeRockLight}
+        opacity="0.7"
+      />
+    </g>
+  );
+}
+
+const WATERFALL_SHEET_CHOPPY =
+  'M711 257 Q726 252 740 257 Q756 251 772 256 Q786 251 800 250 L800 344 Q794 350 788 360 Q780 368 772 362 Q764 370 756 376 Q746 368 738 376 Q728 368 718 376 Q708 370 700 376 Q694 368 689 367 Q700 340 704 312 Q708 282 711 257 Z';
+
+const WATERFALL_SHEET_SMEARED =
+  'M711 257 Q728 254 746 256 Q772 252 800 250 L800 348 Q792 356 786 368 Q776 376 768 368 Q760 362 754 374 Q744 382 736 370 Q728 362 720 374 Q710 382 702 370 Q696 362 689 367 Q700 340 704 312 Q708 282 711 257 Z';
+
+const WATERFALL_SHEET =
+  'M711 257 Q731 259 749 256 Q773 254 800 250 L800 350 Q790 357 785 371 Q776 378 767 370 Q760 363 755 374 Q745 384 736 372 Q728 363 720 374 Q709 382 701 371 Q696 362 689 367 Q700 342 704 315 Q708 284 711 257 Z';
+
+function WaterfallPool({
+  uid,
+  ripple,
+  milky = 0,
+}: {
+  uid: string;
+  ripple: number;
+  milky?: number;
+}) {
+  return (
+    <>
+      <ellipse
+        cx="716"
+        cy="381"
+        rx="91"
+        ry="17"
+        fill={sceneColors.waterfallPoolShadow}
+        opacity="0.34"
+      />
+      <ellipse
+        cx="716"
+        cy="378"
+        rx="91"
+        ry="16"
+        fill={`url(#learn-waterfall-pool-${uid})`}
+      />
+      {milky > 0 ? (
+        <ellipse
+          cx="716"
+          cy="376"
+          rx="78"
+          ry="12"
+          fill={sceneColors.waterfallSheet.foam}
+          opacity={milky}
+        />
+      ) : null}
+      {ripple > 0 ? (
+        <path
+          d="M651 378 Q675 368 699 376 T748 376 Q777 372 793 380"
+          fill="none"
+          stroke={sceneColors.waterfallPoolRipple}
+          strokeWidth="3"
+          opacity={ripple}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function foamBlobPath(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  lean: number,
+) {
+  const left = cx - rx;
+  const right = cx + rx;
+  const top = cy - ry;
+  const belly = cy + ry * 0.38;
+  return `M${left} ${cy + 1}
+    Q${cx - rx * 0.62} ${top + ry * 0.18} ${cx + lean} ${top}
+    Q${cx + rx * 0.58} ${top + ry * 0.22} ${right} ${cy}
+    Q${cx + rx * 0.42} ${belly} ${cx + lean * 0.4} ${belly - 1}
+    Q${cx - rx * 0.48} ${belly + 1.2} ${left} ${cy + 1}
+    Z`;
+}
+
+/** Soft foam puffs sitting on the pool, used on slower shutters. */
+function WaterfallSurfaceFoam({
+  size,
+}: {
+  size: 'soft' | 'medium' | 'full' | 'veil';
+}) {
+  const mounds =
+    size === 'soft'
+      ? [
+        { cx: 697, cy: 376, rx: 12, ry: 10, lean: -1.5, opacity: 0.52 },
+        { cx: 718, cy: 378, rx: 18, ry: 14, lean: 2, opacity: 0.62 },
+        { cx: 742, cy: 375, rx: 10, ry: 8, lean: -1, opacity: 0.48 },
+        { cx: 760, cy: 377, rx: 15, ry: 12, lean: 1.2, opacity: 0.58 },
+        { cx: 779, cy: 376, rx: 9, ry: 7, lean: -0.6, opacity: 0.46 },
+      ]
+      : size === 'medium'
+        ? [
+          { cx: 692, cy: 377, rx: 14, ry: 12, lean: -2, opacity: 0.54 },
+          { cx: 711, cy: 378, rx: 20, ry: 16, lean: 1.5, opacity: 0.64 },
+          { cx: 733, cy: 376, rx: 11, ry: 9, lean: -1, opacity: 0.5 },
+          { cx: 750, cy: 378, rx: 17, ry: 14, lean: 2.2, opacity: 0.6 },
+          { cx: 771, cy: 377, rx: 13, ry: 11, lean: -1.4, opacity: 0.56 },
+          { cx: 788, cy: 375, rx: 9, ry: 7, lean: 0.8, opacity: 0.48 },
+        ]
+        : size === 'full'
+          ? [
+            { cx: 689, cy: 377, rx: 16, ry: 13, lean: -2.2, opacity: 0.56 },
+            { cx: 708, cy: 379, rx: 22, ry: 17, lean: 1.8, opacity: 0.66 },
+            { cx: 731, cy: 376, rx: 12, ry: 10, lean: -1.2, opacity: 0.5 },
+            { cx: 748, cy: 378, rx: 19, ry: 15, lean: 2.4, opacity: 0.62 },
+            { cx: 770, cy: 378, rx: 15, ry: 13, lean: -1.6, opacity: 0.58 },
+            { cx: 788, cy: 376, rx: 10, ry: 8, lean: 1, opacity: 0.48 },
+          ]
+          : [
+            { cx: 687, cy: 378, rx: 17, ry: 14, lean: -2.4, opacity: 0.58 },
+            { cx: 707, cy: 379, rx: 24, ry: 19, lean: 2, opacity: 0.68 },
+            { cx: 730, cy: 376, rx: 13, ry: 11, lean: -1.4, opacity: 0.52 },
+            { cx: 747, cy: 379, rx: 21, ry: 17, lean: 2.6, opacity: 0.64 },
+            { cx: 771, cy: 378, rx: 16, ry: 14, lean: -1.8, opacity: 0.6 },
+            { cx: 789, cy: 376, rx: 11, ry: 9, lean: 1.1, opacity: 0.5 },
+          ];
+
+  return (
+    <g>
+      {mounds.map((mound) => (
+        <path
+          key={`${mound.cx}-${mound.cy}-${mound.rx}`}
+          d={foamBlobPath(
+            mound.cx,
+            mound.cy,
+            mound.rx,
+            mound.ry,
+            mound.lean,
+          )}
+          fill={sceneColors.waterfallSheet.foam}
+          opacity={mound.opacity}
+        />
+      ))}
+    </g>
+  );
+}
+
+/** Drawn waterfall looks for each shutter band. Cliff stays outside this group. */
+function WaterfallWater({
+  uid,
+  variant,
+}: {
+  uid: string;
+  variant: WaterfallVariant;
+}) {
+  const clipId = `learn-waterfall-clip-${uid}`;
+  const sheet =
+    variant === WATERFALL_VARIANT.frozen ||
+      variant === WATERFALL_VARIANT.textured
+      ? WATERFALL_SHEET_CHOPPY
+      : variant === WATERFALL_VARIANT.shortStreaks ||
+        variant === WATERFALL_VARIANT.silk
+        ? WATERFALL_SHEET_SMEARED
+        : WATERFALL_SHEET;
+
+  return (
+    <g
+      data-waterfall-variant={variant}
+    >
+      <clipPath
+        id={clipId}
+      >
+        <path
+          d={sheet}
+        />
+      </clipPath>
+
+      {variant === WATERFALL_VARIANT.frozen ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0.78}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <g
+            clipPath={`url(#${clipId})`}
+          >
+            <path
+              d="M710 266 Q728 256 746 266 Q764 276 782 266 Q792 260 800 265 L800 275 Q792 270 782 276 Q764 286 746 276 Q728 266 710 276 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.68"
+            />
+            <path
+              d="M708 282 Q722 273 736 282 Q748 290 762 281 L768 289 Q752 298 736 290 Q722 281 708 290 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.88"
+            />
+            <path
+              d="M748 279 Q764 270 780 280 Q790 286 800 280 L800 290 Q790 296 780 289 Q764 279 748 288 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.64"
+            />
+            <path
+              d="M704 298 Q724 287 744 298 Q758 307 772 297 Q786 288 800 296 L800 306 Q786 298 772 307 Q758 317 744 308 Q724 297 704 308 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.9"
+            />
+            <path
+              d="M700 314 Q714 305 728 314 Q740 322 754 313 L760 322 Q744 331 728 323 Q714 314 700 323 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.66"
+            />
+            <path
+              d="M742 312 Q758 303 774 313 Q788 321 800 313 L800 323 Q788 331 774 322 Q758 312 742 322 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.86"
+            />
+            <path
+              d="M696 330 Q716 319 736 330 Q752 340 768 329 Q784 319 800 328 L800 338 Q784 329 768 339 Q752 350 736 340 Q716 329 696 340 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.64"
+            />
+            <path
+              d="M692 346 Q710 336 728 346 Q742 354 756 345 L762 354 Q746 363 728 355 Q710 345 692 355 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.86"
+            />
+            <path
+              d="M744 344 Q760 334 776 344 Q788 352 800 345 L800 355 Q788 362 776 354 Q760 344 744 354 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.6"
+            />
+            <path
+              d="M711 265 Q729 256 747 265 Q765 274 783 265 Q793 260 799 264"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              opacity="0.92"
+            />
+            <path
+              d="M709 281 Q723 273 737 281 Q749 288 763 280 M750 278 Q766 270 782 279 Q792 285 799 279"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              opacity="0.9"
+            />
+            <path
+              d="M705 297 Q725 287 745 297 Q759 306 773 296 Q787 288 799 295"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.88"
+            />
+            <path
+              d="M701 313 Q715 305 729 313 Q741 320 755 312 M744 311 Q760 303 776 312 Q788 319 799 312"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              opacity="0.88"
+            />
+            <path
+              d="M697 329 Q717 319 737 329 Q753 338 769 328 Q785 319 799 327"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              opacity="0.86"
+            />
+            <path
+              d="M693 345 Q711 336 729 345 Q743 353 757 344 M746 343 Q762 334 778 343 Q790 350 799 344"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.84"
+            />
+          </g>
+          <path
+            d="M690 371 Q700 360 710 370 Q720 358 730 370 Q740 356 752 370 Q762 359 774 371 Q784 363 794 373"
+            fill="none"
+            stroke={sceneColors.waterfallSplash}
+            strokeWidth="4"
+            strokeLinecap="round"
+            opacity="0.95"
+          />
+          <path
+            d="M698 364 L694 352 M710 362 L706 348 M768 364 L776 350 M782 366 L790 352"
+            fill="none"
+            stroke={sceneColors.waterfallSplashSoft}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            opacity="0.8"
+          />
+          <circle
+            cx="694"
+            cy="348"
+            r="2.2"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="707"
+            cy="338"
+            r="1.7"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="724"
+            cy="286"
+            r="1.5"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="758"
+            cy="304"
+            r="1.4"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="779"
+            cy="338"
+            r="2"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="791"
+            cy="351"
+            r="1.6"
+            fill={sceneColors.waterfallSplashDot}
+          />
+        </>
+      ) : null}
+
+      {variant === WATERFALL_VARIANT.textured ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0.7}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <g
+            clipPath={`url(#${clipId})`}
+          >
+            <path
+              d="M710 267 Q728 256 746 268 Q764 279 782 267 Q792 260 800 266 L800 279 Q792 272 782 280 Q764 292 746 280 Q728 268 710 280 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.62"
+            />
+            <path
+              d="M708 284 Q722 273 736 285 Q748 295 762 283 L768 294 Q752 305 736 294 Q722 282 708 294 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.84"
+            />
+            <path
+              d="M748 281 Q764 270 780 283 Q790 291 800 283 L800 296 Q790 304 780 294 Q764 281 748 293 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.58"
+            />
+            <path
+              d="M704 301 Q724 288 744 302 Q758 313 772 300 Q786 289 800 299 L800 313 Q786 302 772 314 Q758 326 744 314 Q724 300 704 314 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.84"
+            />
+            <path
+              d="M700 318 Q714 307 728 319 Q740 329 754 317 L760 328 Q744 339 728 328 Q714 316 700 328 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.58"
+            />
+            <path
+              d="M742 316 Q758 305 774 318 Q788 327 800 318 L800 331 Q788 340 774 329 Q758 316 742 329 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.8"
+            />
+            <path
+              d="M696 335 Q716 322 736 336 Q752 348 768 334 Q784 322 800 333 L800 347 Q784 335 768 348 Q752 361 736 348 Q716 334 696 348 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.56"
+            />
+            <path
+              d="M711 266 Q729 256 747 267 Q765 277 783 266 Q793 260 799 265"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              opacity="0.84"
+            />
+            <path
+              d="M709 283 Q723 273 737 284 Q749 293 763 282 M750 280 Q766 270 782 282 Q792 290 799 282"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.8"
+            />
+            <path
+              d="M705 300 Q725 288 745 301 Q759 312 773 299 Q787 289 799 298"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              opacity="0.8"
+            />
+            <path
+              d="M701 317 Q715 307 729 318 Q741 327 755 316 M744 315 Q760 305 776 317 Q788 325 799 317"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              opacity="0.76"
+            />
+            <path
+              d="M724 276 Q720 286 726 292 M752 274 Q746 286 754 294 M780 272 Q774 284 782 290 M714 312 Q708 324 716 330 M744 310 Q738 322 746 328 M774 308 Q768 320 776 326"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              opacity="0.5"
+            />
+          </g>
+          <path
+            d="M690 371 Q700 361 710 370 Q720 359 730 370 Q740 357 752 370 Q762 360 774 371 Q784 364 794 373"
+            fill="none"
+            stroke={sceneColors.waterfallSplash}
+            strokeWidth="3.6"
+            strokeLinecap="round"
+            opacity="0.88"
+          />
+          <path
+            d="M700 364 L696 353 M712 362 L708 348 M768 364 L775 351"
+            fill="none"
+            stroke={sceneColors.waterfallSplashSoft}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          <circle
+            cx="696"
+            cy="351"
+            r="2"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="707"
+            cy="343"
+            r="1.6"
+            fill={sceneColors.waterfallSplashDot}
+          />
+          <circle
+            cx="780"
+            cy="342"
+            r="1.8"
+            fill={sceneColors.waterfallSplashDot}
+          />
+        </>
+      ) : null}
+
+      {variant === WATERFALL_VARIANT.shortStreaks ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0.48}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <g
+            clipPath={`url(#${clipId})`}
+          >
+            <path
+              d="M710 270 Q728 260 746 272 Q762 282 778 270 Q790 262 800 268 L800 292 Q790 284 778 294 Q762 304 746 292 Q728 280 710 292 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.48"
+            />
+            <path
+              d="M704 304 Q724 292 744 306 Q762 318 778 304 Q790 294 800 300 L800 326 Q790 318 778 330 Q762 342 744 328 Q724 314 704 328 Z"
+              fill={sceneColors.waterfallRibbonBright}
+              opacity="0.74"
+            />
+            <path
+              d="M698 338 Q718 326 738 340 Q756 352 774 338 Q788 328 800 334 L800 356 Q788 348 774 360 Q756 372 738 358 Q718 344 698 358 Z"
+              fill={sceneColors.waterfallRibbonShade}
+              opacity="0.5"
+            />
+            <path
+              d="M712 268 Q730 258 748 270 Q764 280 780 268 Q792 260 800 266"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.58"
+            />
+            <path
+              d="M706 302 Q726 290 746 304 Q764 316 780 302 Q792 292 800 298"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="2"
+              strokeLinecap="round"
+              opacity="0.52"
+            />
+            <path
+              d="M726 270 Q720 292 728 312 M748 268 Q742 294 750 316 M772 266 Q766 292 774 314 M716 318 Q708 340 718 358 M742 316 Q736 340 744 360 M768 314 Q762 338 770 356"
+              fill="none"
+              stroke={sceneColors.waterfallStreak}
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              opacity="0.7"
+            />
+            <path
+              d="M736 274 Q732 298 738 320 M758 296 Q754 318 760 338"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              opacity="0.55"
+            />
+          </g>
+          <path
+            d="M692 373 L706 364 L720 372 L734 362 L748 372 L762 364 L776 372 L790 366"
+            fill="none"
+            stroke={sceneColors.waterfallSplash}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          <circle
+            cx="704"
+            cy="356"
+            r="1.6"
+            fill={sceneColors.waterfallSplashDot}
+            opacity="0.7"
+          />
+          <circle
+            cx="778"
+            cy="350"
+            r="1.5"
+            fill={sceneColors.waterfallSplashDot}
+            opacity="0.65"
+          />
+        </>
+      ) : null}
+
+      {variant === WATERFALL_VARIANT.silk ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0.28}
+            milky={0.12}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <path
+            d="M718 258 Q710 308 708 344 Q706 368 696 376 Q710 382 722 368 Q734 336 736 304 Q738 272 736 257 Z"
+            fill={sceneColors.waterfallRibbonBright}
+            opacity="0.72"
+          />
+          <path
+            d="M742 256 Q734 308 736 342 Q738 368 728 376 Q740 382 750 368 Q762 334 758 300 Q756 270 760 255 Z"
+            fill={sceneColors.waterfallSheet.foam}
+            opacity="0.7"
+          />
+          <path
+            d="M768 254 Q758 304 764 340 Q770 368 756 376 Q770 382 780 366 Q794 330 786 296 Q782 268 790 252 Z"
+            fill={sceneColors.waterfallRibbonBright}
+            opacity="0.78"
+          />
+          <g
+            clipPath={`url(#${clipId})`}
+          >
+            <path
+              d="M712 286 Q730 278 748 288 Q766 296 784 286 Q792 282 800 286"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              opacity="0.46"
+            />
+            <path
+              d="M706 324 Q726 316 746 326 Q766 334 786 324 Q794 320 800 324"
+              fill="none"
+              stroke={sceneColors.waterfallStreakSoft}
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              opacity="0.4"
+            />
+            <path
+              d="M700 356 Q720 348 740 358 Q760 366 780 356 Q790 352 798 356"
+              fill="none"
+              stroke={sceneColors.waterfallSplash}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              opacity="0.42"
+            />
+          </g>
+          <path
+            d="M726 260 Q718 312 722 358 M748 258 Q740 314 744 362 M770 256 Q762 312 766 360 M792 254 Q784 308 788 354"
+            fill="none"
+            stroke={sceneColors.waterfallStreak}
+            strokeWidth="3"
+            strokeLinecap="round"
+            opacity="0.78"
+          />
+          <path
+            d="M736 264 Q730 316 734 358 M758 262 Q752 314 756 356 M780 260 Q774 310 778 352"
+            fill="none"
+            stroke={sceneColors.waterfallStreakSoft}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          <WaterfallSurfaceFoam
+            size="soft"
+          />
+        </>
+      ) : null}
+
+      {variant === WATERFALL_VARIANT.foamStreaks ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0.16}
+            milky={0.16}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <path
+            d="M716 257 Q706 312 704 350 Q702 372 692 378 Q708 384 724 368 Q738 332 740 298 Q742 268 736 256 Z"
+            fill={sceneColors.waterfallSheet.bright}
+            opacity="0.38"
+          />
+          <path
+            d="M744 255 Q734 312 736 348 Q738 372 726 378 Q742 384 754 368 Q768 330 764 294 Q762 266 766 254 Z"
+            fill={sceneColors.waterfallRibbonBright}
+            opacity="0.48"
+          />
+          <path
+            d="M772 253 Q760 308 766 346 Q772 372 758 378 Q774 384 786 366 Q798 326 792 290 Q788 264 796 250 Z"
+            fill={sceneColors.waterfallSheet.bright}
+            opacity="0.42"
+          />
+          <path
+            d="M724 258 Q714 322 718 370 M746 256 Q736 322 740 372 M768 254 Q758 320 762 370 M790 252 Q780 316 784 364"
+            fill="none"
+            stroke={sceneColors.waterfallStreakSoft}
+            strokeWidth="3.4"
+            strokeLinecap="round"
+            opacity="0.55"
+          />
+          <path
+            d="M734 262 Q726 324 730 368 M756 260 Q748 322 752 368 M778 258 Q770 318 774 362"
+            fill="none"
+            stroke={sceneColors.waterfallSheet.bright}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.4"
+          />
+          <WaterfallSurfaceFoam
+            size="medium"
+          />
+        </>
+      ) : null}
+
+      {variant === WATERFALL_VARIANT.smooth ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0}
+            milky={0.18}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <path
+            d="M714 256 Q702 316 700 354 Q698 376 688 380 Q708 386 726 368 Q742 328 744 292 Q746 264 736 255 Z"
+            fill={sceneColors.waterfallSheet.bright}
+            opacity="0.4"
+          />
+          <path
+            d="M746 254 Q732 316 734 352 Q736 376 722 380 Q742 386 758 366 Q774 326 770 288 Q768 262 772 253 Z"
+            fill={sceneColors.waterfallRibbonBright}
+            opacity="0.5"
+          />
+          <path
+            d="M776 252 Q760 310 766 350 Q772 376 756 380 Q778 386 790 364 Q802 322 798 286 L800 250 Z"
+            fill={sceneColors.waterfallSheet.bright}
+            opacity="0.44"
+          />
+          <path
+            d="M722 256 Q708 326 712 374 M748 254 Q734 326 738 376 M774 252 Q760 322 764 372 M794 250 Q782 318 786 366"
+            fill="none"
+            stroke={sceneColors.waterfallStreakSoft}
+            strokeWidth="4"
+            strokeLinecap="round"
+            opacity="0.48"
+          />
+          <path
+            d="M736 258 Q724 326 728 372 M762 256 Q750 322 754 370"
+            fill="none"
+            stroke={sceneColors.waterfallSheet.bright}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            opacity="0.36"
+          />
+          <WaterfallSurfaceFoam
+            size="full"
+          />
+        </>
+      ) : null}
+
+      {variant === WATERFALL_VARIANT.whiteVeil ? (
+        <>
+          <WaterfallPool
+            uid={uid}
+            ripple={0}
+            milky={0.2}
+          />
+          <path
+            d={sheet}
+            fill={`url(#learn-waterfall-sheet-${uid})`}
+          />
+          <path
+            d="M712 256 Q696 320 694 358 Q692 378 684 382 Q706 388 728 368 Q746 324 748 286 Q750 260 734 254 Z"
+            fill={sceneColors.waterfallSheet.bright}
+            opacity="0.42"
+          />
+          <path
+            d="M750 253 Q730 318 732 356 Q734 378 718 382 Q744 388 764 366 Q784 322 780 280 Q778 256 784 251 Z"
+            fill={sceneColors.waterfallRibbonBright}
+            opacity="0.46"
+          />
+          <path
+            d="M782 251 Q762 312 768 352 Q774 378 758 382 Q782 388 794 362 L800 250 Z"
+            fill={sceneColors.waterfallSheet.bright}
+            opacity="0.4"
+          />
+          <path
+            d="M726 256 Q708 330 712 376 M756 254 Q738 328 742 378 M786 252 Q770 324 774 370"
+            fill="none"
+            stroke={sceneColors.waterfallStreakSoft}
+            strokeWidth="5"
+            strokeLinecap="round"
+            opacity="0.38"
+          />
+          <WaterfallSurfaceFoam
+            size="veil"
+          />
+        </>
+      ) : null}
     </g>
   );
 }
@@ -296,7 +1337,9 @@ export type LayeredSceneLayersProps = {
   /** Per-layer CSS/SVG filter values, or undefined to skip. Length 6. */
   layerFilters?: readonly (string | undefined)[];
   birdMotionFilter?: string;
-  waterfallMotionFilter?: string;
+  cloudMotionFilter?: string;
+  foliageSwayDeg?: number;
+  waterfallVariant?: WaterfallVariant;
   /** When false, omit data-learn-focus-plane (static preview). */
   interactivePlanes?: boolean;
 };
@@ -313,7 +1356,9 @@ export type LayeredSceneLayerProps = {
   index: number;
   filter?: string;
   birdMotionFilter?: string;
-  waterfallMotionFilter?: string;
+  cloudMotionFilter?: string;
+  foliageSwayDeg?: number;
+  waterfallVariant?: WaterfallVariant;
   interactivePlanes?: boolean;
 };
 
@@ -323,7 +1368,9 @@ export function LayeredSceneLayer({
   index,
   filter,
   birdMotionFilter,
-  waterfallMotionFilter,
+  cloudMotionFilter,
+  foliageSwayDeg = 0,
+  waterfallVariant = WATERFALL_VARIANT.textured,
   interactivePlanes = true,
 }: LayeredSceneLayerProps) {
   switch (index) {
@@ -349,74 +1396,33 @@ export function LayeredSceneLayer({
           />
           <g
             {...planeAttr(interactivePlanes, 'far')}
+            filter={cloudMotionFilter}
           >
-            <path
-              d="M214 132
-                C222 112 246 100 272 106
-                C286 88 322 82 346 98
-                C368 90 396 102 394 122
-                C412 128 410 146 388 150
-                C356 158 308 156 274 150
-                C242 146 214 146 214 132
-                Z"
-              fill={`url(#learn-cloud-${uid})`}
-            />
-            <path
-              d="M248 138
-                C268 132 304 130 338 136
-                C318 146 276 148 248 138
-                Z"
-              fill={sceneColors.cloudShade}
-              opacity="0.28"
-            />
-            <path
-              d="M286 108
-                C304 98 328 100 340 112
-                C324 108 304 110 286 108
-                Z"
-              fill={sceneColors.cloudLight}
-              opacity="0.55"
-            />
-            <path
-              d="M78 118
-                C86 104 104 96 122 102
-                C132 90 156 88 168 100
-                C184 96 198 108 192 120
-                C202 126 196 138 180 140
-                C156 146 118 144 96 138
-                C80 134 72 126 78 118
-                Z"
-              fill={`url(#learn-cloud-${uid})`}
-              opacity="0.88"
-            />
-            <path
-              d="M108 128
-                C124 124 148 124 166 128
-                C150 136 124 136 108 128
-                Z"
-              fill={sceneColors.cloudShade}
-              opacity="0.24"
-            />
-            <path
-              d="M448 72
-                C456 60 472 54 486 60
-                C494 50 514 50 522 60
-                C536 58 548 68 542 78
-                C550 84 544 94 530 96
-                C510 100 480 98 462 92
-                C450 88 442 80 448 72
-                Z"
-              fill={`url(#learn-cloud-${uid})`}
-              opacity="0.82"
-            />
-            <path
-              d="M472 84
-                C486 80 506 80 520 84
-                C506 90 484 90 472 84
-                Z"
-              fill={sceneColors.cloudShade}
-              opacity="0.22"
-            />
+            {SKY_CLOUDS.map((cloud) => (
+              <g
+                key={cloud.body.slice(0, 24)}
+              >
+                <path
+                  d={cloud.body}
+                  fill={`url(#learn-cloud-${uid})`}
+                  opacity={cloud.opacity}
+                />
+                {cloud.shade ? (
+                  <path
+                    d={cloud.shade}
+                    fill={sceneColors.cloudShade}
+                    opacity={cloud.shadeOpacity ?? 0.24}
+                  />
+                ) : null}
+                {cloud.light ? (
+                  <path
+                    d={cloud.light}
+                    fill={sceneColors.cloudLight}
+                    opacity={cloud.lightOpacity ?? 0.5}
+                  />
+                ) : null}
+              </g>
+            ))}
           </g>
           <ellipse
             cx="520"
@@ -543,87 +1549,108 @@ export function LayeredSceneLayer({
             fill={sceneColors.groundShade.distant}
             opacity="0.32"
           />
-          <g>
-            <path
-              d="M214 214
-                C206 228 198 242 196 252
-                C204 248 210 250 214 246
-                C218 250 224 248 232 252
-                C230 242 222 228 214 214
-                Z"
-              fill={sceneColors.distantTrees}
-            />
-            <path
-              d="M214 236
-                C204 250 198 262 196 270
-                C206 266 212 268 214 264
-                C216 268 222 266 232 270
-                C230 262 224 250 214 236
-                Z"
-              fill={sceneColors.distantTreesShade}
-            />
-            <path
-              d="M211 262
-                C211 268 212 272 214 274
-                C216 272 217 268 217 262
-                Z"
-              fill={sceneColors.distantTrunks}
-            />
-          </g>
-          <g>
-            <path
-              d="M508 196
-                C498 214 488 232 486 244
-                C496 238 504 242 508 236
-                C512 242 520 238 530 244
-                C528 232 518 214 508 196
-                Z"
-              fill={sceneColors.distantTrees}
-            />
-            <path
-              d="M508 222
-                C496 238 490 252 488 262
-                C498 256 504 260 508 254
-                C512 260 518 256 528 262
-                C526 252 520 238 508 222
-                Z"
-              fill={sceneColors.distantTreesShade}
-            />
-            <path
-              d="M504 252
-                C504 260 505 266 508 268
-                C511 266 512 260 512 252
-                Z"
-              fill={sceneColors.distantTrunks}
-            />
-          </g>
-          <g>
-            <path
-              d="M670 234
-                C662 246 656 258 654 268
-                C662 264 667 266 670 262
-                C673 266 678 264 686 268
-                C684 258 678 246 670 234
-                Z"
-              fill={sceneColors.distantTrees}
-            />
-            <path
-              d="M670 252
-                C660 264 656 274 654 282
-                C662 278 667 280 670 276
-                C673 280 678 278 686 282
-                C684 274 680 264 670 252
-                Z"
-              fill={sceneColors.distantTreesShade}
-            />
-            <path
-              d="M667 274
-                C667 280 668 284 670 286
-                C672 284 673 280 673 274
-                Z"
-              fill={sceneColors.distantTrunks}
-            />
-          </g>
+          <SwayBlur
+            pivotX={214}
+            pivotY={274}
+            swayDeg={foliageSwayDeg}
+            solidCore
+          >
+            <g>
+              <path
+                d="M214 214
+                  C206 228 198 242 196 252
+                  C204 248 210 250 214 246
+                  C218 250 224 248 232 252
+                  C230 242 222 228 214 214
+                  Z"
+                fill={sceneColors.distantTrees}
+              />
+              <path
+                d="M214 236
+                  C204 250 198 262 196 270
+                  C206 266 212 268 214 264
+                  C216 268 222 266 232 270
+                  C230 262 224 250 214 236
+                  Z"
+                fill={sceneColors.distantTreesShade}
+              />
+              <path
+                d="M211 262
+                  C211 268 212 272 214 274
+                  C216 272 217 268 217 262
+                  Z"
+                fill={sceneColors.distantTrunks}
+              />
+            </g>
+          </SwayBlur>
+          <SwayBlur
+            pivotX={508}
+            pivotY={268}
+            swayDeg={foliageSwayDeg}
+            solidCore
+          >
+            <g>
+              <path
+                d="M508 196
+                  C498 214 488 232 486 244
+                  C496 238 504 242 508 236
+                  C512 242 520 238 530 244
+                  C528 232 518 214 508 196
+                  Z"
+                fill={sceneColors.distantTrees}
+              />
+              <path
+                d="M508 222
+                  C496 238 490 252 488 262
+                  C498 256 504 260 508 254
+                  C512 260 518 256 528 262
+                  C526 252 520 238 508 222
+                  Z"
+                fill={sceneColors.distantTreesShade}
+              />
+              <path
+                d="M504 252
+                  C504 260 505 266 508 268
+                  C511 266 512 260 512 252
+                  Z"
+                fill={sceneColors.distantTrunks}
+              />
+            </g>
+          </SwayBlur>
+          <SwayBlur
+            pivotX={670}
+            pivotY={286}
+            swayDeg={foliageSwayDeg}
+            solidCore
+          >
+            <g>
+              <path
+                d="M670 234
+                  C662 246 656 258 654 268
+                  C662 264 667 266 670 262
+                  C673 266 678 264 686 268
+                  C684 258 678 246 670 234
+                  Z"
+                fill={sceneColors.distantTrees}
+              />
+              <path
+                d="M670 252
+                  C660 264 656 274 654 282
+                  C662 278 667 280 670 276
+                  C673 280 678 278 686 282
+                  C684 274 680 264 670 252
+                  Z"
+                fill={sceneColors.distantTreesShade}
+              />
+              <path
+                d="M667 274
+                  C667 280 668 284 670 286
+                  C672 284 673 280 673 274
+                  Z"
+                fill={sceneColors.distantTrunks}
+              />
+            </g>
+          </SwayBlur>
         </g>
       );
     case 3:
@@ -709,47 +1736,54 @@ export function LayeredSceneLayer({
             fill={sceneColors.cottageRoofShade}
             opacity="0.55"
           />
-          <g>
-            <path
-              d="M562 278
-                C560 292 558 308 556 324
-                C562 326 570 326 576 324
-                C574 308 572 292 570 278
-                Z"
-              fill={sceneColors.midTrunk}
-            />
-            <path
-              d="M546 270
-                C532 264 526 250 532 238
-                C524 226 536 212 552 214
-                C556 202 576 200 586 212
-                C602 208 616 222 612 236
-                C624 246 618 264 604 270
-                C596 282 574 286 560 278
-                C550 280 544 276 546 270
-                Z"
-              fill={sceneColors.midTreeShade}
-            />
-            <path
-              d="M550 264
-                C538 258 534 246 540 234
-                C534 222 548 212 560 216
-                C566 206 586 208 592 220
-                C606 220 612 234 604 246
-                C612 256 602 268 588 268
-                C578 276 560 274 550 264
-                Z"
-              fill={sceneColors.midTree}
-            />
-            <path
-              d="M558 236
-                C566 226 580 226 586 236
-                C578 232 566 232 558 236
-                Z"
-              fill={sceneColors.midTreeLight}
-              opacity="0.7"
-            />
-          </g>
+          <SwayBlur
+            pivotX={566}
+            pivotY={326}
+            swayDeg={foliageSwayDeg}
+            solidCore
+          >
+            <g>
+              <path
+                d="M562 278
+                  C560 292 558 308 556 324
+                  C562 326 570 326 576 324
+                  C574 308 572 292 570 278
+                  Z"
+                fill={sceneColors.midTrunk}
+              />
+              <path
+                d="M546 270
+                  C532 264 526 250 532 238
+                  C524 226 536 212 552 214
+                  C556 202 576 200 586 212
+                  C602 208 616 222 612 236
+                  C624 246 618 264 604 270
+                  C596 282 574 286 560 278
+                  C550 280 544 276 546 270
+                  Z"
+                fill={sceneColors.midTreeShade}
+              />
+              <path
+                d="M550 264
+                  C538 258 534 246 540 234
+                  C534 222 548 212 560 216
+                  C566 206 586 208 592 220
+                  C606 220 612 234 604 246
+                  C612 256 602 268 588 268
+                  C578 276 560 274 550 264
+                  Z"
+                fill={sceneColors.midTree}
+              />
+              <path
+                d="M558 236
+                  C566 226 580 226 586 236
+                  C578 232 566 232 558 236
+                  Z"
+                fill={sceneColors.midTreeLight}
+                opacity="0.7"
+              />
+            </g>
+          </SwayBlur>
           <g
             {...planeAttr(interactivePlanes, 'mid')}
             fill={sceneColors.birds}
@@ -818,34 +1852,43 @@ export function LayeredSceneLayer({
             fill={sceneColors.groundShade.near}
             opacity="0.28"
           />
-          <path
-            d="M168 338
-              C176 322 198 314 220 320
-              C236 312 258 320 262 334
-              C274 338 276 352 262 358
-              C246 366 214 368 190 360
-              C172 356 162 348 168 338
-              Z"
-            fill={sceneColors.nearBushes}
-          />
-          <path
-            d="M214 346
-              C224 334 244 332 258 340
-              C270 336 284 344 282 356
-              C288 364 278 372 264 372
-              C248 376 226 372 216 362
-              C210 356 210 350 214 346
-              Z"
-            fill={sceneColors.nearBushesShade}
-          />
-          <path
-            d="M188 332
-              C200 324 216 326 224 334
-              C214 332 200 332 188 332
-              Z"
-            fill={sceneColors.nearBushesLight}
-            opacity="0.55"
-          />
+          <SwayBlur
+            pivotX={220}
+            pivotY={370}
+            swayDeg={foliageSwayDeg}
+            solidCore
+          >
+            <g>
+              <path
+                d="M168 338
+                  C176 322 198 314 220 320
+                  C236 312 258 320 262 334
+                  C274 338 276 352 262 358
+                  C246 366 214 368 190 360
+                  C172 356 162 348 168 338
+                  Z"
+                fill={sceneColors.nearBushes}
+              />
+              <path
+                d="M214 346
+                  C224 334 244 332 258 340
+                  C270 336 284 344 282 356
+                  C288 364 278 372 264 372
+                  C248 376 226 372 216 362
+                  C210 356 210 350 214 346
+                  Z"
+                fill={sceneColors.nearBushesShade}
+              />
+              <path
+                d="M188 332
+                  C200 324 216 326 224 334
+                  C214 332 200 332 188 332
+                  Z"
+                fill={sceneColors.nearBushesLight}
+                opacity="0.55"
+              />
+            </g>
+          </SwayBlur>
           <path
             d="M646 348
               C650 322 656 298 668 278
@@ -882,37 +1925,27 @@ export function LayeredSceneLayer({
             fill={sceneColors.waterfallCliffLip}
           />
           <path
-            d="M704 248
-              C726 240 754 236 800 230
-              L800 256
-              C768 262 740 258 716 264
-              C706 266 702 256 704 248
-              Z"
-            fill={sceneColors.waterfallRockLip}
-          />
-          <path
-            d="M710 248
-              C734 242 760 240 800 234"
-            fill="none"
-            stroke={sceneColors.waterfallRockLipHighlight}
-            strokeWidth="3"
-            opacity="0.8"
-          />
-          <path
             d="M638 368
               C648 354 664 350 678 358
               C668 366 652 372 638 368
               Z"
             fill={sceneColors.ground.near}
           />
-          <path
-            d="M652 376
-              C668 366 690 370 704 380
-              C688 378 668 380 652 376
-              Z"
-            fill={sceneColors.nearBushes}
-            opacity="0.85"
-          />
+          <SwayBlur
+            pivotX={678}
+            pivotY={380}
+            swayDeg={foliageSwayDeg}
+            solidCore
+          >
+            <path
+              d="M652 376
+                C668 366 690 370 704 380
+                C688 378 668 380 652 376
+                Z"
+              fill={sceneColors.nearBushes}
+              opacity="0.85"
+            />
+          </SwayBlur>
           <g>
             <GrassTuft
               x={52}
@@ -921,6 +1954,7 @@ export function LayeredSceneLayer({
               variant={1}
               fill={sceneColors.ground.near}
               shade={sceneColors.groundShade.near}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={128}
@@ -930,6 +1964,7 @@ export function LayeredSceneLayer({
               flip
               fill={sceneColors.ground.near}
               shade={sceneColors.groundShade.near}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={314}
@@ -938,6 +1973,7 @@ export function LayeredSceneLayer({
               variant={2}
               fill={sceneColors.ground.near}
               shade={sceneColors.groundShade.near}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={544}
@@ -947,112 +1983,58 @@ export function LayeredSceneLayer({
               flip
               fill={sceneColors.ground.near}
               shade={sceneColors.groundShade.near}
+              swayDeg={foliageSwayDeg}
             />
           </g>
-          <g
-            filter={waterfallMotionFilter}
-          >
-            <ellipse
-              cx="716"
-              cy="381"
-              rx="91"
-              ry="17"
-              fill={sceneColors.waterfallPoolShadow}
-              opacity="0.34"
+          <WaterfallWater
+            uid={uid}
+            variant={waterfallVariant}
+          />
+          <g>
+            <LakeRock
+              x={626}
+              y={376}
+              scale={0.92}
+              variant={1}
             />
-            <ellipse
-              cx="716"
-              cy="378"
-              rx="91"
-              ry="16"
-              fill={`url(#learn-waterfall-pool-${uid})`}
+            <LakeRock
+              x={644}
+              y={388}
+              scale={0.58}
+              variant={3}
+              flip
             />
-            <path
-              d="M651 378 Q675 368 699 376 T748 376 Q777 372 793 380"
-              fill="none"
-              stroke={sceneColors.waterfallPoolRipple}
-              strokeWidth="3"
-              opacity="0.7"
+            <LakeRock
+              x={658}
+              y={372}
+              scale={0.7}
+              variant={2}
             />
-            <path
-              d="M711 257 Q731 259 749 256 Q773 254 800 250 L800 350 Q790 357 785 371 Q776 378 767 370 Q760 363 755 374 Q745 384 736 372 Q728 363 720 374 Q709 382 701 371 Q696 362 689 367 Q700 342 704 315 Q708 284 711 257 Z"
-              fill={`url(#learn-waterfall-sheet-${uid})`}
+            <LakeRock
+              x={678}
+              y={393}
+              scale={1.05}
+              variant={0}
             />
-            <path
-              d="M722 261 Q718 295 715 321 Q713 347 702 367 Q711 374 718 365 Q726 341 727 316 Q729 286 734 260 Z"
-              fill={sceneColors.waterfallRibbonShade}
-              opacity="0.7"
+            <LakeRock
+              x={718}
+              y={396}
+              scale={0.68}
+              variant={3}
+              flip
             />
-            <path
-              d="M737 259 Q733 293 735 320 Q737 347 727 369 Q735 378 742 368 Q751 338 747 311 Q745 283 752 258 Z"
-              fill={sceneColors.waterfallRibbonBright}
-              opacity="0.9"
+            <LakeRock
+              x={746}
+              y={394}
+              scale={0.98}
+              variant={2}
+              flip
             />
-            <path
-              d="M757 257 Q752 285 758 314 Q763 341 750 369 Q759 379 766 367 Q779 338 770 307 Q765 280 777 253 Z"
-              fill={sceneColors.waterfallRibbonShade}
-              opacity="0.72"
-            />
-            <path
-              d="M785 254 Q777 283 785 310 Q793 338 779 365 Q788 371 794 360 L800 340 L800 251 Z"
-              fill={sceneColors.waterfallRibbonBright}
-              opacity="0.86"
-            />
-            <path
-              d="M730 266 Q726 291 729 310 M744 270 Q741 295 744 318 M765 265 Q761 291 766 313 M790 263 Q785 288 791 307"
-              fill="none"
-              stroke={sceneColors.waterfallStreak}
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              opacity="0.78"
-            />
-            <path
-              d="M716 319 Q716 343 706 360 M752 322 Q756 346 746 362 M779 317 Q786 342 775 359"
-              fill="none"
-              stroke={sceneColors.waterfallStreakSoft}
-              strokeWidth="2"
-              strokeLinecap="round"
-              opacity="0.9"
-            />
-            <path
-              d="M688 372 Q697 359 704 370 Q710 357 719 370 Q728 355 737 371 Q747 359 755 371 Q765 357 775 371 Q784 362 793 375"
-              fill="none"
-              stroke={sceneColors.waterfallSplash}
-              strokeWidth="4"
-              strokeLinecap="round"
-              opacity="0.95"
-            />
-            <path
-              d="M699 365 Q694 355 699 350 M710 363 Q706 350 712 344 M767 365 Q775 352 771 345 M782 366 Q791 354 788 347"
-              fill="none"
-              stroke={sceneColors.waterfallSplashSoft}
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              opacity="0.8"
-            />
-            <circle
-              cx="695"
-              cy="350"
-              r="2.2"
-              fill={sceneColors.waterfallSplashDot}
-            />
-            <circle
-              cx="706"
-              cy="341"
-              r="1.7"
-              fill={sceneColors.waterfallSplashDot}
-            />
-            <circle
-              cx="779"
-              cy="340"
-              r="2"
-              fill={sceneColors.waterfallSplashDot}
-            />
-            <circle
-              cx="791"
-              cy="351"
-              r="1.6"
-              fill={sceneColors.waterfallSplashDot}
+            <LakeRock
+              x={776}
+              y={385}
+              scale={0.8}
+              variant={1}
             />
           </g>
         </g>
@@ -1097,6 +2079,7 @@ export function LayeredSceneLayer({
               variant={0}
               fill={sceneColors.ground.foreground}
               shade={sceneColors.groundShade.foreground}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={180}
@@ -1105,6 +2088,7 @@ export function LayeredSceneLayer({
               variant={3}
               fill={sceneColors.ground.foreground}
               shade={sceneColors.groundShade.foreground}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={288}
@@ -1114,6 +2098,7 @@ export function LayeredSceneLayer({
               flip
               fill={sceneColors.ground.foreground}
               shade={sceneColors.groundShade.foreground}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={472}
@@ -1123,6 +2108,7 @@ export function LayeredSceneLayer({
               flip
               fill={sceneColors.ground.foreground}
               shade={sceneColors.groundShade.foreground}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={124}
@@ -1131,6 +2117,7 @@ export function LayeredSceneLayer({
               variant={1}
               fill={sceneColors.ground.foreground}
               shade={sceneColors.groundShade.foreground}
+              swayDeg={foliageSwayDeg}
             />
             <GrassTuft
               x={620}
@@ -1140,6 +2127,7 @@ export function LayeredSceneLayer({
               flip
               fill={sceneColors.ground.foreground}
               shade={sceneColors.groundShade.foreground}
+              swayDeg={foliageSwayDeg}
             />
           </g>
           <g
@@ -1155,25 +2143,32 @@ export function LayeredSceneLayer({
               fill={sceneColors.personShadow}
               filter="blur(1px)"
             />
-            <path
-              d="M40 6
-                C30 6 22 14 22 25
-                C22 32 26 38 32 40
-                C25 42 20 48 20 58
-                L24 94
-                L18 138
-                H32
-                L36 104
-                H44
-                L48 138
-                H62
-                L56 94
-                L60 58
-                C60 48 55 42 48 40
-                C54 38 58 32 58 25
-                C58 14 50 6 40 6
-                Z"
-            />
+            <SwayBlur
+              pivotX={40}
+              pivotY={138}
+              swayDeg={foliageSwayDeg}
+              solidCore
+            >
+              <path
+                d="M40 6
+                  C30 6 22 14 22 25
+                  C22 32 26 38 32 40
+                  C25 42 20 48 20 58
+                  L24 94
+                  L18 138
+                  H32
+                  L36 104
+                  H44
+                  L48 138
+                  H62
+                  L56 94
+                  L60 58
+                  C60 48 55 42 48 40
+                  C54 38 58 32 58 25
+                  C58 14 50 6 40 6
+                  Z"
+              />
+            </SwayBlur>
           </g>
         </g>
       );
@@ -1190,7 +2185,9 @@ export function LayeredSceneLayers({
   uid,
   layerFilters = [],
   birdMotionFilter,
-  waterfallMotionFilter,
+  cloudMotionFilter,
+  foliageSwayDeg,
+  waterfallVariant,
   interactivePlanes = true,
 }: LayeredSceneLayersProps) {
   return (
@@ -1202,7 +2199,9 @@ export function LayeredSceneLayers({
           index={i}
           filter={layerFilters[i]}
           birdMotionFilter={birdMotionFilter}
-          waterfallMotionFilter={waterfallMotionFilter}
+          cloudMotionFilter={cloudMotionFilter}
+          foliageSwayDeg={foliageSwayDeg}
+          waterfallVariant={waterfallVariant}
           interactivePlanes={interactivePlanes}
         />
       ))}

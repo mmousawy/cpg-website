@@ -40,8 +40,9 @@ export const layeredPhotoSceneColors = {
   waterfallCliff: '#3A4038',
   waterfallCliffLip: '#4C5348',
   waterfallCliffShade: '#2A302C',
-  waterfallRockLip: '#263B37',
-  waterfallRockLipHighlight: '#A8B5A3',
+  lakeRock: '#5A6156',
+  lakeRockShade: '#3A4038',
+  lakeRockLight: '#747C70',
   waterfallSheet: {
     edge: '#83B8C5',
     bright: '#E8F7F7',

@@ -9,7 +9,7 @@ import { slideHash } from '@/lib/learn/navigation';
 
 import LearnInteractivePreviewImage from '../LearnInteractivePreviewImage';
 
-import { outlineSoonBadgeClass } from './outlineStyles';
+import LearnSoonBadge from '../LearnSoonBadge';
 import type { OutlineItemListProps } from './types';
 
 export default function OutlineItemList({
@@ -50,7 +50,9 @@ export default function OutlineItemList({
                 }}
                 className={clsx(
                   'block rounded-lg border border-border-color bg-background-light transition-colors hover:border-primary/40 hover:bg-background-medium',
-                  item.imageSrc ? 'flex gap-3 px-3 py-3 sm:gap-4 sm:px-4 sm:py-4' : 'px-4 py-3',
+                  item.imageSrc
+                    ? 'flex items-center gap-3 px-3 py-2.5 sm:gap-3.5 sm:px-3.5 sm:py-3'
+                    : 'px-3 py-2.5 sm:px-3.5 sm:py-3',
                   isActive && 'border-primary/50 bg-primary/10',
                 )}
                 aria-current={isActive ? 'page' : undefined}
@@ -60,19 +62,20 @@ export default function OutlineItemList({
                     src={item.imageSrc}
                     alt={item.imageAlt ?? item.title}
                     variant="thumb"
+                    size="sm"
                   />
                 ) : null}
                 <div
                   className={clsx('min-w-0', item.imageSrc && 'flex-1')}
                 >
                   <span
-                    className="text-base font-medium text-foreground sm:text-lg"
+                    className="text-sm font-medium text-foreground sm:text-base"
                   >
                     {item.title}
                   </span>
                   {summary ? (
                     <p
-                      className="mt-1 text-sm leading-relaxed text-foreground/75"
+                      className="mt-0.5 text-sm leading-relaxed text-foreground/70"
                     >
                       {summary}
                     </p>
@@ -88,21 +91,42 @@ export default function OutlineItemList({
             key={item.title}
           >
             <span
-              className="block rounded-lg border border-dashed border-border-color px-4 py-3 text-base text-foreground/45"
+              className={clsx(
+                'block rounded-lg border border-dashed border-border-color text-foreground/45',
+                item.imageSrc
+                  ? 'flex items-center gap-3 px-3 py-2.5 sm:gap-3.5 sm:px-3.5 sm:py-3'
+                  : 'px-3 py-2.5 sm:px-3.5 sm:py-3',
+              )}
             >
+              {item.imageSrc ? (
+                <LearnInteractivePreviewImage
+                  src={item.imageSrc}
+                  alt={item.imageAlt ?? item.title}
+                  variant="thumb"
+                  size="sm"
+                  className="opacity-50"
+                />
+              ) : null}
               <span
-                className="inline-flex flex-wrap items-center gap-1.5"
+                className={clsx('min-w-0', item.imageSrc && 'flex-1')}
               >
                 <span
-                  className="min-w-0"
+                  className="inline-flex flex-wrap items-center gap-1.5 text-sm sm:text-base"
                 >
-                  {item.title}
+                  <span
+                    className="min-w-0"
+                  >
+                    {item.title}
+                  </span>
+                  <LearnSoonBadge />
                 </span>
-                <span
-                  className={outlineSoonBadgeClass}
-                >
-                  Soon
-                </span>
+                {summary ? (
+                  <p
+                    className="mt-0.5 text-sm leading-relaxed text-foreground/45"
+                  >
+                    {summary}
+                  </p>
+                ) : null}
               </span>
             </span>
           </li>

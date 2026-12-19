@@ -1789,6 +1789,80 @@ html.reduce-motion *::after {
   background-image: none;
 }
 
+/* Learn topic tiles — accent wash + dark grain (stronger toward bottom-left). */
+.learn-topic-illustration {
+  position: relative;
+  isolation: isolate;
+}
+
+.learn-topic-illustration::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  mix-blend-mode: color-dodge;
+  background-image: radial-gradient(
+    ellipse 165% 165% at 100% 0%,
+    color-mix(in oklab, var(--topic-accent) 92%, transparent) 0%,
+    color-mix(in oklab, var(--topic-accent) 48%, transparent) 30%,
+    color-mix(in oklab, var(--topic-accent) 16%, transparent) 54%,
+    transparent 78%
+  );
+}
+
+:root.light .learn-topic-illustration::before {
+  mix-blend-mode: color-dodge;
+  opacity: 0.82;
+}
+
+.learn-topic-illustration-primary {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  opacity: 0.38;
+  background-image: radial-gradient(
+    ellipse 165% 165% at 100% 0%,
+    color-mix(in oklab, var(--primary) 75%, transparent) 0%,
+    color-mix(in oklab, var(--primary) 28%, transparent) 36%,
+    transparent 82%
+  );
+}
+
+/* Dark noise × multiply — no gray lift; fades out toward top-right accent. */
+.learn-topic-illustration::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: url('/grain-noise.svg');
+  background-repeat: repeat;
+  background-size: 92px 92px;
+  mix-blend-mode: multiply;
+  filter: contrast(260%) brightness(28%);
+  opacity: 0.72;
+  -webkit-mask-image: linear-gradient(
+    to top right,
+    #000 0%,
+    #000 40%,
+    rgb(0 0 0 / 50%) 60%,
+    transparent 78%
+  );
+  mask-image: linear-gradient(
+    to top right,
+    #000 0%,
+    #000 40%,
+    rgb(0 0 0 / 50%) 60%,
+    transparent 78%
+  );
+}
+
 /* Stats chart type toggle — subtle inset track */
 .stats-chart-type-toggle {
   background: var(--background);

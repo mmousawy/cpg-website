@@ -96,13 +96,14 @@ export function focusExposureCorrection(
   shutterSec: number,
   apertures: readonly number[],
   isoStops: readonly number[],
+  ndStops = 0,
 ) {
   let aperture = apertures[0] ?? 2.8;
   let iso = isoStops[0] ?? 100;
-  let delta = exposureStops(aperture, shutterSec, iso) - LEARN_EXPOSURE_REFERENCE_STOPS;
+  let delta = exposureStops(aperture, shutterSec, iso, ndStops) - LEARN_EXPOSURE_REFERENCE_STOPS;
   for (const nextAperture of apertures) {
     for (const nextIso of isoStops) {
-      const next = exposureStops(nextAperture, shutterSec, nextIso) - LEARN_EXPOSURE_REFERENCE_STOPS;
+      const next = exposureStops(nextAperture, shutterSec, nextIso, ndStops) - LEARN_EXPOSURE_REFERENCE_STOPS;
       if (Math.abs(next) < Math.abs(delta)) {
         aperture = nextAperture;
         iso = nextIso;

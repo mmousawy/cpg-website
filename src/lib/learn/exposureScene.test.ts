@@ -9,7 +9,7 @@ import {
   sunDiskForExposure,
   sunHighlightStrength,
 } from './exposureScene';
-import { exposureStops } from './exposureStops';
+import { exposureStops, LEARN_ND32_STOPS } from './exposureStops';
 
 describe('exposureScene', () => {
   it('is 1× at the reference triangle settings', () => {
@@ -73,6 +73,9 @@ describe('exposureScene', () => {
 
     const tooBright = focusExposureCorrection(1, stops, isos);
     expect(tooBright.reachable).toBe(false);
+
+    const withNd = focusExposureCorrection(1, stops, isos, LEARN_ND32_STOPS);
+    expect(withNd.reachable).toBe(true);
   });
 
   it('is pitch black at the darkest settings, and a couple of stops earlier', () => {

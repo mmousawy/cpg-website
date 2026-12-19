@@ -275,7 +275,12 @@ export default function LearnShell({ children }: LearnShellProps) {
             </div>
           </aside>
 
-          {!sidebarLayout.collapsed && sidebarShellWidth > 0 ? (
+        </div>
+
+        {!sidebarLayout.collapsed && sidebarShellWidth > 0 ? (
+          <div
+            className="relative z-30 hidden w-0 shrink-0 self-stretch sm:block"
+          >
             <div
               role="separator"
               aria-orientation="vertical"
@@ -289,15 +294,14 @@ export default function LearnShell({ children }: LearnShellProps) {
               onPointerUp={finishSidebarResize}
               onPointerCancel={finishSidebarResize}
               className={clsx(
-                'absolute top-0 right-0 z-30 h-full w-2 translate-x-1/2 cursor-col-resize touch-none',
+                'absolute top-0 left-1/2 h-full w-5 -translate-x-1/2 cursor-col-resize touch-none',
                 'after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2',
                 'after:bg-transparent after:transition-colors hover:after:bg-border-color-strong',
                 sidebarDragging && 'after:bg-border-color-strong',
               )}
             />
-          ) : null}
-
-        </div>
+          </div>
+        ) : null}
 
         <div
           className="relative z-0 flex min-h-0 min-w-0 flex-1 flex-col sm:overflow-hidden"

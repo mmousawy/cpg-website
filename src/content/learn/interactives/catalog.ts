@@ -38,8 +38,8 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
       'Tap numbered callouts on front, back, and bottom views to learn what each control is called.',
     lessonSlug: 'whats-on-your-camera',
     screenshot: {
-      src: '/learn/screenshots/camera-anatomy.webp',
-      alt: 'Camera part atlas with labeled callouts on a camera diagram',
+      src: '/learn/screenshots/camera-anatomy-placeholder.svg',
+      alt: 'Placeholder preview for the Camera part atlas lab',
     },
   },
   {
@@ -49,8 +49,8 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
       'Adjust aperture, shutter speed, and ISO together and see how brightness and trade-offs change in the scene.',
     lessonSlug: 'exposure',
     screenshot: {
-      src: '/learn/screenshots/exposure-triangle.webp',
-      alt: 'Exposure triangle simulator with sliders and a live scene preview',
+      src: '/learn/screenshots/exposure-triangle-placeholder.svg',
+      alt: 'Placeholder preview for the Exposure triangle playground lab',
     },
   },
   {
@@ -59,8 +59,8 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
     summary:
       'Walk a meadow in first person through a live viewfinder — aperture, shutter, ISO, and focus — or switch to a third-person optical bench with the sensor tucked in the corner.',
     screenshot: {
-      src: '/learn/screenshots/thin-lens-rays.webp',
-      alt: 'First-person live viewfinder over a meadow with camera exposure readouts',
+      src: '/learn/screenshots/field-camera-placeholder.svg',
+      alt: 'Placeholder preview for the Field camera lab',
     },
     comingSoon: true,
   },

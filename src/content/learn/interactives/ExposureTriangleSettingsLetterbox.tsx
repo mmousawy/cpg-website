@@ -4,6 +4,7 @@ type ExposureTriangleSettingsLetterboxProps = {
   f: number;
   shutterLabel: string;
   iso: number;
+  ndLabel?: string;
 };
 
 const readoutClass =
@@ -13,6 +14,7 @@ export default function ExposureTriangleSettingsLetterbox({
   f,
   shutterLabel,
   iso,
+  ndLabel,
 }: ExposureTriangleSettingsLetterboxProps) {
   return (
     <div
@@ -37,6 +39,13 @@ export default function ExposureTriangleSettingsLetterbox({
         ISO
         {iso}
       </span>
+      {ndLabel ? (
+        <span
+          className={readoutClass}
+        >
+          {ndLabel}
+        </span>
+      ) : null}
     </div>
   );
 }

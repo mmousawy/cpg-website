@@ -8,6 +8,8 @@ type LearnInteractivePreviewImageProps = {
   imageClassName?: string;
   priority?: boolean;
   variant?: 'thumb' | 'banner';
+  /** Nested overview cards use a smaller thumbnail than section hubs. */
+  size?: 'md' | 'sm';
 };
 
 export default function LearnInteractivePreviewImage({
@@ -17,15 +19,20 @@ export default function LearnInteractivePreviewImage({
   imageClassName,
   priority = false,
   variant = 'banner',
+  size = 'md',
 }: LearnInteractivePreviewImageProps) {
   const isThumb = variant === 'thumb';
+  const isSvg = src.endsWith('.svg');
+  const thumbClass = size === 'sm'
+    ? 'size-12 shrink-0 rounded-md sm:size-14'
+    : 'size-16 shrink-0 rounded-md sm:size-20';
 
   return (
     <div
       className={clsx(
         'relative overflow-hidden bg-[#101012] border border-border-color',
         isThumb
-          ? 'h-16 w-24 shrink-0 rounded-md sm:h-20 sm:w-32'
+          ? thumbClass
           : 'aspect-16/10 w-full',
         className,
       )}
@@ -35,7 +42,8 @@ export default function LearnInteractivePreviewImage({
         alt={alt}
         fill
         priority={priority}
-        className={clsx('object-cover object-top', imageClassName)}
+        unoptimized={isSvg}
+        className={clsx('object-cover object-center', imageClassName)}
         sizes={isThumb ? '128px' : '(max-width: 768px) 100vw, 42rem'}
       />
     </div>

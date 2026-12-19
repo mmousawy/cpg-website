@@ -98,7 +98,7 @@ export default function LearnInteractiveStandalone({
                 prefetch={false}
                 className="shrink-0 text-sm font-medium text-primary hover:underline"
               >
-                Open in {lessonTitle}
+                From lesson: {lessonTitle}
               </Link>
             ) : null}
           </div>
@@ -112,7 +112,7 @@ export default function LearnInteractiveStandalone({
               prefetch={false}
               className="font-medium text-primary hover:underline"
             >
-              Open in {lessonTitle}
+              From lesson: {lessonTitle}
             </Link>
           </p>
         ) : null}

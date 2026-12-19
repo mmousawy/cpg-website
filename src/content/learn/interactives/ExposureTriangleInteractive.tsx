@@ -23,20 +23,20 @@ import {
   measureExposurePixels,
   type ExposurePixelSample,
 } from '@/lib/learn/exposurePixels';
-import { exposureStops } from '@/lib/learn/exposureStops';
+import { exposureStops, LEARN_ND32_STOPS } from '@/lib/learn/exposureStops';
 import type { LearnFocusPlane } from '@/lib/learn/focusPlane';
+import type { ExposureTriangleGoalId } from '@/lib/learn/exposureTriangleGoals';
 import { isoNoiseGrainLayer } from '@/lib/learn/isoNoise';
-import { shutterMotionBlurStdX, waterfallMotionBlurStdY } from '@/lib/learn/shutterMotionBlur';
+import { cloudMotionBlurStdX, foliageSwayDeg, shutterMotionBlurStdX, waterfallVariantForShutter } from '@/lib/learn/shutterMotionBlur';
 
 import { layeredPhotoSceneColors as sceneColors } from './layeredPhotoSceneColors';
 import { rasterizeSvg } from './rasterizeSvg';
 import { LEARN_SCENE_TRANSITION_MS, learnSceneTransition } from './useAnimatedNumbers';
 import ExposureHistogram from './ExposureHistogram';
-import IsoNoiseGrainOverlay from './IsoNoiseGrainOverlay';
-import type { ExposureTriangleGoalId } from '@/lib/learn/exposureTriangleGoals';
-
 import ExposureTriangleGuidePanel, { type ExposureGuideSectionId } from './ExposureTriangleGuidePanel';
+import ExposureTriangleNdOverlay from './ExposureTriangleNdOverlay';
 import ExposureTriangleSettingsLetterbox from './ExposureTriangleSettingsLetterbox';
+import IsoNoiseGrainOverlay from './IsoNoiseGrainOverlay';
 import LayeredPhotoScene, { FOCUS_MARK_HIDE_MS, FocusSquare, type LearnFocusMark } from './LayeredPhotoScene';
 
 const F_STOPS = [1.4, 2, 2.8, 4, 5.6, 8, 11, 16] as const;
@@ -71,6 +71,7 @@ const SHUTTER_SECONDS = [
   1,
 ] as const;
 const ISO_STOPS = [100, 200, 400, 800, 1600, 3200, 6400] as const;
+const ND_EASTER_EGG_SHUTTER_SEC = 1 / 15;
 
 function sliderClass() {
   return 'w-full accent-primary';
@@ -84,6 +85,7 @@ export default function ExposureTriangleInteractive() {
   const [fIndex, setFIndex] = useState(4);
   const [shutterIndex, setShutterIndex] = useState(3);
   const [isoIndex, setIsoIndex] = useState(2);
+  const [ndOn, setNdOn] = useState(false);
   const [focusPlane, setFocusPlane] = useState<LearnFocusPlane>('foreground');
   const [focusMark, setFocusMark] = useState<LearnFocusMark>({ x: 380, y: 350, phase: 'white' });
   const [assist, setAssist] = useState<{ aperture: number; iso: number } | null>(null);
@@ -96,6 +98,8 @@ export default function ExposureTriangleInteractive() {
   const f = F_STOPS[fIndex];
   const shutterSec = SHUTTER_SECONDS[shutterIndex];
   const iso = ISO_STOPS[isoIndex];
+  const ndStops = ndOn ? LEARN_ND32_STOPS : 0;
+  const showNdFilter = shutterSec > ND_EASTER_EGG_SHUTTER_SEC || ndOn;
 
   const {
     brightnessMultiplier,
@@ -106,11 +110,13 @@ export default function ExposureTriangleInteractive() {
     diffractionBlur,
     vignetteOpacity,
     birdMotionBlurX,
-    waterfallMotionBlurY,
+    cloudMotionBlurX,
+    foliageSway,
+    waterfallVariant,
     isoNoiseGrain,
     histogramBins,
   } = useMemo(() => {
-    const stops = exposureStops(f, shutterSec, iso);
+    const stops = exposureStops(f, shutterSec, iso, ndStops);
     const clips = exposureClipOverlays(stops);
     const maxFIndex = F_STOPS.length - 1;
     const brightnessMultiplier = exposureBrightnessMultiplier(stops);
@@ -124,7 +130,9 @@ export default function ExposureTriangleInteractive() {
       diffractionBlur: apertureDiffractionBlurStd(fIndex, LEARN_OPTIMAL_APERTURE_INDEX, maxFIndex),
       vignetteOpacity: apertureVignetteOpacity(fIndex),
       birdMotionBlurX: shutterMotionBlurStdX(shutterSec),
-      waterfallMotionBlurY: waterfallMotionBlurStdY(shutterSec),
+      cloudMotionBlurX: cloudMotionBlurStdX(shutterSec),
+      foliageSway: foliageSwayDeg(shutterSec),
+      waterfallVariant: waterfallVariantForShutter(shutterSec),
       isoNoiseGrain,
       histogramBins: exposureHistogramBins(
         brightnessMultiplier,
@@ -133,7 +141,7 @@ export default function ExposureTriangleInteractive() {
         isoNoiseGrain.strength,
       ),
     };
-  }, [f, shutterSec, iso, fIndex]);
+  }, [f, shutterSec, iso, fIndex, ndStops]);
 
   clipAmounts.current = { white: clipWhite, black: clipBlack };
 
@@ -147,7 +155,7 @@ export default function ExposureTriangleInteractive() {
       setFocusPlane(plane);
       return 'accepted' as const;
     }
-    const correction = focusExposureCorrection(shutterSec, F_STOPS, ISO_STOPS);
+    const correction = focusExposureCorrection(shutterSec, F_STOPS, ISO_STOPS, ndStops);
     if (!correction.reachable) {
       window.clearTimeout(focusAssistTimer.current);
       setAssist(null);
@@ -161,12 +169,12 @@ export default function ExposureTriangleInteractive() {
       focusAssistTimer.current = window.setTimeout(() => setAssist(null), FOCUS_MARK_HIDE_MS);
     }, LEARN_SCENE_TRANSITION_MS);
     return 'wait' as const;
-  }, [shutterSec]);
+  }, [ndStops, shutterSec]);
 
   const assisted = assist == null
     ? null
     : (() => {
-      const stops = exposureStops(assist.aperture, shutterSec, assist.iso);
+      const stops = exposureStops(assist.aperture, shutterSec, assist.iso, ndStops);
       const clips = exposureClipOverlays(stops);
       return {
         brightness: exposureBrightnessMultiplier(stops),
@@ -215,7 +223,7 @@ export default function ExposureTriangleInteractive() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [birdMotionBlurX, waterfallMotionBlurY, diffractionBlur, focusDepth, focusPlane, stopsFromMiddle, sunDisk.color, sunDisk.opacity, viewBrightness, viewClipBlack, viewClipWhite, vignetteOpacity]);
+  }, [birdMotionBlurX, cloudMotionBlurX, foliageSway, waterfallVariant, diffractionBlur, focusDepth, focusPlane, stopsFromMiddle, sunDisk.color, sunDisk.opacity, viewBrightness, viewClipBlack, viewClipWhite, vignetteOpacity]);
 
   const exposureHint = pixelRead?.hint ?? exposureBaselineHint(stopsFromMiddle, clipWhite, clipBlack);
   const displayedHistogram = pixelRead?.bins ?? histogramBins;
@@ -244,7 +252,9 @@ export default function ExposureTriangleInteractive() {
                 onFocusPlaneChange={handleFocusPlane}
                 focusReveal={focusReveal}
                 birdMotionBlurX={birdMotionBlurX}
-                waterfallMotionBlurY={waterfallMotionBlurY}
+                cloudMotionBlurX={cloudMotionBlurX}
+                foliageSwayDeg={foliageSway}
+                waterfallVariant={waterfallVariant}
                 diffractionBlur={diffractionBlur}
                 onFocusMarkChange={setFocusMark}
               />
@@ -301,6 +311,15 @@ export default function ExposureTriangleInteractive() {
             <ExposureHistogram
               bins={displayedHistogram}
             />
+            {showNdFilter ? (
+              <ExposureTriangleNdOverlay
+                ndOn={ndOn}
+                onToggle={() => {
+                  setNdOn((current) => !current);
+                  setActiveControl('nd');
+                }}
+              />
+            ) : null}
             <div
               className="pointer-events-none absolute inset-0 z-10"
               style={{
@@ -314,6 +333,7 @@ export default function ExposureTriangleInteractive() {
             f={f}
             shutterLabel={SHUTTER_LABELS[shutterIndex]}
             iso={iso}
+            ndLabel={ndOn ? 'ND32' : undefined}
           />
         </div>
 
@@ -422,6 +442,7 @@ export default function ExposureTriangleInteractive() {
         iso={iso}
         exposureHint={exposureHint}
         focusPlane={focusPlane}
+        ndOn={ndOn}
         activeControl={activeControl}
       />
     </div>

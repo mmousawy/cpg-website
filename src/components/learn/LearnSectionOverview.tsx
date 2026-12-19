@@ -12,6 +12,7 @@ import {
 } from '@/content/learn/interactives/catalog';
 
 import LearnInteractiveCatalogCard from './LearnInteractiveCatalogCard';
+import LearnSoonBadge from './LearnSoonBadge';
 
 import {
   learnDesktopOverviewPad,
@@ -138,18 +139,14 @@ export default function LearnSectionOverview({ section }: LearnSectionOverviewPr
                   className="rounded-xl border border-dashed border-border-color px-4 py-3 text-foreground/45 sm:py-4"
                 >
                   <div
-                    className="flex items-center justify-between gap-2"
+                    className="inline-flex flex-wrap items-center gap-1.5"
                   >
                     <span
                       className="text-base font-medium sm:text-lg"
                     >
                       {item.title}
                     </span>
-                    <span
-                      className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-foreground/40"
-                    >
-                      Soon
-                    </span>
+                    <LearnSoonBadge />
                   </div>
                   {summary ? (
                     <p

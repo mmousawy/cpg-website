@@ -10,7 +10,7 @@ import type { LearnOutlineItem } from '@/content/learn/outline';
 
 import { learnTopicDomId } from './learnTopicDomId';
 import { OutlineTreeItem } from './OutlineTree';
-import { outlineSoonBadgeClass } from './outlineStyles';
+import LearnSoonBadge from '../LearnSoonBadge';
 import SidebarLessonTree from './SidebarLessonTree';
 
 type SidebarTopicTreeItemProps = {
@@ -73,11 +73,7 @@ export default function SidebarTopicTreeItem({
             >
               {item.title}
             </span>
-            <span
-              className={outlineSoonBadgeClass}
-            >
-              Soon
-            </span>
+            <LearnSoonBadge />
           </span>
         )}
       />
