@@ -2,7 +2,7 @@
 
 import clsx from 'clsx';
 
-import ChevronDownSVG from 'public/icons/chevron-down.svg';
+import ChevronDownMicroSVG from 'public/icons/chevron-down-micro.svg';
 
 type LearnOutlineChevronProps = {
   open: boolean;
@@ -11,9 +11,9 @@ type LearnOutlineChevronProps = {
 
 export default function LearnOutlineChevron({ open, className }: LearnOutlineChevronProps) {
   return (
-    <ChevronDownSVG
+    <ChevronDownMicroSVG
       className={clsx(
-        'size-3.5 shrink-0 fill-current transition-transform duration-200 ease-out',
+        'size-4 shrink-0 transition-transform duration-200 ease-out',
         open ? 'rotate-0' : '-rotate-90',
         className,
       )}

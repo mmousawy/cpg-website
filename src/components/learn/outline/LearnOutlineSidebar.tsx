@@ -1,5 +1,6 @@
 'use client';
 
+import clsx from 'clsx';
 import { useEffect, useState } from 'react';
 
 import { learnOutline } from '@/content/learn/outline';
@@ -10,6 +11,10 @@ import {
 
 import { initialExpandedSections } from './initialExpandedSections';
 import { OutlineTree, OutlineTreeItem } from './OutlineTree';
+import {
+  outlineSectionLabelPadClass,
+  outlineSectionStackGapClass,
+} from './outlineStyles';
 import SidebarTopicTreeItem from './SidebarTopicTreeItem';
 import type { LearnOutlineSectionsProps } from './types';
 
@@ -40,15 +45,10 @@ export default function LearnOutlineSidebar({
 
   return (
     <div
-      className="flex flex-col gap-1"
+      className={clsx('flex flex-col', outlineSectionStackGapClass)}
     >
       {learnOutline.map((section) => {
         const sectionHubActive = section.path ? pathname === section.path : false;
-        const sectionContainsActive = learnOutlineSectionContainsActive(
-          section,
-          activeSlug,
-          pathname,
-        );
         const sectionDomId = learnOutlineSectionDomId(section.title);
         const isOpen = expandedSections[section.title] ?? false;
         const hasChildren = section.items.length > 0;
@@ -68,15 +68,18 @@ export default function LearnOutlineSidebar({
             panelId={sectionDomId}
             href={section.path}
             onNavigate={onNavigate}
-            active={sectionHubActive || sectionContainsActive}
+            active={sectionHubActive}
             activeBg={sectionHubActive}
             current={sectionHubActive ? 'page' : undefined}
-            labelClassName="pl-2 text-xs font-semibold uppercase tracking-wide"
+            labelClassName={clsx(
+              outlineSectionLabelPadClass,
+              'text-xs font-semibold uppercase tracking-wide',
+            )}
             label={section.title}
             items={hasChildren ? (
               <OutlineTree
                 nested
-                className="pr-1"
+                className="pr-0"
               >
                 {section.items.map((item) => (
                   <SidebarTopicTreeItem

@@ -1,19 +1,25 @@
 'use client';
 
+import { usePathname, useRouter } from 'next/navigation';
+
 import { routes } from '@/config/routes';
 import { getLearnLessonBySlug } from '@/content/learn';
 import { useLearnSlideIndex } from '@/hooks/useLearnSlideIndex';
-import { slideHash } from '@/lib/learn/navigation';
+import { navigateToLearnSlide } from '@/lib/learn/navigation';
 import { learnSlideNavLabel } from '@/lib/learn/slideLabel';
 
-import {
-  learnSlideNavIndexClass,
-  learnSlideNavLabelClass,
-} from '../learnMobileChrome';
+import { learnSlideNavLabelClass } from '../learnMobileChrome';
 
 import { OutlineTree, OutlineTreeItem } from './OutlineTree';
+import {
+  outlineNestedItemPadClass,
+  outlineSlideIndexClass,
+  outlineSlideListIndentClass,
+} from './outlineStyles';
 
 export default function SidebarLessonTree({ slug }: { slug: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const lesson = getLearnLessonBySlug(slug);
   const slideCount = lesson?.slides.length ?? 0;
   const activeIndex = useLearnSlideIndex(slideCount, slug);
@@ -23,18 +29,19 @@ export default function SidebarLessonTree({ slug }: { slug: string }) {
   }
 
   const goToSlide = (index: number) => {
-    const url = `${routes.learn.url}/${slug}${slideHash(index)}`;
-    if (`${window.location.pathname}${window.location.search}${window.location.hash}` === url) {
-      return;
-    }
-    window.history.replaceState(null, '', url);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    navigateToLearnSlide({
+      slug,
+      index,
+      learnBaseUrl: routes.learn.url,
+      pathname,
+      push: router.push,
+    });
   };
 
   return (
     <OutlineTree
       nested
-      className="pr-1"
+      className={`${outlineSlideListIndentClass} pr-0`}
     >
       {lesson.slides.map((slide, index) => {
         const isActiveSlide = activeIndex !== null && index === activeIndex;
@@ -47,13 +54,13 @@ export default function SidebarLessonTree({ slug }: { slug: string }) {
             active={isActiveSlide}
             activeBg={isActiveSlide}
             current={isActiveSlide ? 'step' : undefined}
-            labelClassName="pl-0"
+            labelClassName={outlineNestedItemPadClass}
             label={(
               <span
-                className="grid w-full grid-cols-[2ch_minmax(0,1fr)] items-start gap-x-1.5"
+                className="inline-flex min-w-0 items-start gap-1.5"
               >
                 <span
-                  className={learnSlideNavIndexClass}
+                  className={outlineSlideIndexClass}
                   aria-hidden
                 >
                   {index + 1}

@@ -6,26 +6,30 @@ import {
   Children,
   cloneElement,
   isValidElement,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
 
+import FolderMicroSVG from 'public/icons/folder-micro.svg';
+import FolderOpenMiniSVG from 'public/icons/folder-open-mini.svg';
+
 import LearnOutlineChevron from '../LearnOutlineChevron';
 
 import {
+  outlineActiveRowClass,
   outlineCollapsePanelClass,
   outlineFirstRowClass,
   outlineFirstRowLabelClass,
-  outlineHairlineBelowToggleY,
-  outlineHairlineFirstRowY,
-  outlineHairlineH,
-  outlineHairlineLastSpineH,
-  outlineHairlineRailX,
-  outlineHairlineV,
+  outlineLeadingIconWrapClass,
+  outlineNestedItemPadClass,
+  outlineOpenFolderBottomClass,
   outlineRailClass,
+  outlineRowRadiusClass,
   outlineToggleButtonClass,
-  outlineToggleRailClass,
-  outlineTreeOverlayClass,
+  outlineToggleColumnClass,
+  outlineTreeGridClass,
+  outlineTreeListGapClass,
 } from './outlineStyles';
 
 type OutlineTreeProps = {
@@ -45,39 +49,28 @@ type OutlineTreeItemProps = {
   label: ReactNode;
   labelClassName?: string;
   href?: string;
-  onNavigate?: () => void;
+  onNavigate?: (event?: MouseEvent<HTMLAnchorElement>) => void;
   onSelect?: () => void;
   active?: boolean;
   activeBg?: boolean;
   current?: 'page' | 'step';
   muted?: boolean;
   items?: ReactNode;
+  /** Leaf children (e.g. slides): no chevron column — skip panel nest rail. */
+  leafPanel?: boolean;
 };
 
-function OutlineTreeLines({ isLast }: { isLast: boolean }) {
-  return (
-    <span
-      className={outlineTreeOverlayClass}
+function OutlineFolderIcon({ open }: { open: boolean }) {
+  return open ? (
+    <FolderOpenMiniSVG
+      className="size-4 shrink-0 text-foreground/55"
       aria-hidden
-    >
-      <span
-        className={clsx(
-          'absolute',
-          outlineHairlineV,
-          outlineHairlineRailX,
-          'top-0',
-          isLast ? outlineHairlineLastSpineH : 'bottom-0',
-        )}
-      />
-      <span
-        className={clsx(
-          'absolute w-3.5',
-          outlineHairlineH,
-          outlineHairlineRailX,
-          outlineHairlineFirstRowY,
-        )}
-      />
-    </span>
+    />
+  ) : (
+    <FolderMicroSVG
+      className="size-4 shrink-0 text-foreground/55"
+      aria-hidden
+    />
   );
 }
 
@@ -90,7 +83,7 @@ export function OutlineTree({
 
   return (
     <ul
-      className={clsx('flex min-w-0 flex-col gap-0', className)}
+      className={clsx('flex min-w-0 flex-col', outlineTreeListGapClass, className)}
     >
       {items.map((child, index) => cloneElement(
         child as ReactElement<OutlineTreeItemProps>,
@@ -121,20 +114,41 @@ export function OutlineTreeItem({
   current,
   muted = false,
   items,
+  leafPanel = false,
 }: OutlineTreeItemProps) {
   const showPanel = expandable && items != null;
   const RowTag = nested ? 'li' : 'section';
   const labelClass = clsx(
     outlineFirstRowLabelClass,
-    'rounded-lg transition-colors',
-    labelClassName ?? (expandable || nested ? 'pl-2.5 pr-2' : undefined),
+    outlineRowRadiusClass,
+    'transition-colors',
+    labelClassName ?? (expandable || nested ? outlineNestedItemPadClass : undefined),
     activeBg
-      ? 'bg-primary/15 font-medium text-primary'
-      : active
-        ? 'font-medium text-primary hover:bg-background-medium'
-        : muted
-          ? 'text-foreground/45 hover:bg-transparent'
-          : 'text-foreground hover:bg-background-medium',
+      ? outlineActiveRowClass
+      : muted
+        ? 'text-foreground/45 hover:bg-transparent'
+        : 'text-foreground hover:bg-background-medium',
+  );
+
+  const labelContent = expandable ? (
+    <span
+      className="inline-flex min-w-0 items-start gap-1.5"
+    >
+      <span
+        className={outlineLeadingIconWrapClass}
+      >
+        <OutlineFolderIcon
+          open={open}
+        />
+      </span>
+      <span
+        className="min-w-0"
+      >
+        {label}
+      </span>
+    </span>
+  ) : (
+    label
   );
 
   let labelNode: ReactNode;
@@ -143,11 +157,11 @@ export function OutlineTreeItem({
       <Link
         href={href}
         prefetch={false}
-        onClick={() => onNavigate?.()}
+        onClick={(event) => onNavigate?.(event)}
         className={labelClass}
         aria-current={current}
       >
-        {label}
+        {labelContent}
       </Link>
     );
   } else if (onSelect) {
@@ -158,7 +172,7 @@ export function OutlineTreeItem({
         className={clsx(labelClass, 'w-full text-left')}
         aria-current={current}
       >
-        {label}
+        {labelContent}
       </button>
     );
   } else {
@@ -166,49 +180,30 @@ export function OutlineTreeItem({
       <span
         className={clsx(labelClass, 'hover:bg-transparent')}
       >
-        {label}
+        {labelContent}
       </span>
     );
   }
 
   const header = expandable ? (
     <div
-      className={clsx(
-        'grid grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-y-0',
-        outlineFirstRowClass,
-      )}
+      className={clsx(outlineTreeGridClass, outlineFirstRowClass)}
     >
       <div
-        className="relative flex min-h-7 flex-col items-center self-stretch"
+        className={outlineToggleColumnClass}
       >
-        <div
-          className={outlineToggleRailClass}
+        <button
+          type="button"
+          onClick={onToggle}
+          className={outlineToggleButtonClass}
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-label={toggleLabel}
         >
-          <button
-            type="button"
-            onClick={onToggle}
-            className={outlineToggleButtonClass}
-            aria-expanded={open}
-            aria-controls={panelId}
-            aria-label={toggleLabel}
-          >
-            <LearnOutlineChevron
-              open={open}
-              className="size-3"
-            />
-          </button>
-        </div>
-        {open ? (
-          <span
-            className={clsx(
-              'pointer-events-none absolute bottom-0',
-              outlineHairlineV,
-              outlineHairlineRailX,
-              outlineHairlineBelowToggleY,
-            )}
-            aria-hidden
+          <LearnOutlineChevron
+            open={open}
           />
-        ) : null}
+        </button>
       </div>
       {labelNode}
     </div>
@@ -218,20 +213,17 @@ export function OutlineTreeItem({
 
   return (
     <RowTag
-      className={clsx(nested && 'relative', !nested && 'flex flex-col')}
+      className={clsx(!nested && 'flex flex-col')}
     >
-      {nested ? (
-        <OutlineTreeLines
-          isLast={isLast}
-        />
-      ) : null}
       {header}
       {showPanel ? (
         <div
           id={panelId}
           className={clsx(
             outlineCollapsePanelClass,
-            open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+            open
+              ? clsx('grid-rows-[1fr] opacity-100', outlineOpenFolderBottomClass)
+              : 'grid-rows-[0fr] opacity-0',
           )}
           aria-hidden={!open}
           inert={!open ? true : undefined}
@@ -239,15 +231,17 @@ export function OutlineTreeItem({
           <div
             className="min-h-0 overflow-hidden"
           >
-            <div
-              className="grid grid-cols-[1.75rem_minmax(0,1fr)]"
-            >
+            {leafPanel ? items : (
               <div
-                className={outlineRailClass}
-                aria-hidden
-              />
-              {items}
-            </div>
+                className={outlineTreeGridClass}
+              >
+                <div
+                  className={outlineRailClass}
+                  aria-hidden
+                />
+                {items}
+              </div>
+            )}
           </div>
         </div>
       ) : null}

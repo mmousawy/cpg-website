@@ -84,6 +84,10 @@ export function learnInteractivePath(id: LearnInteractiveId): string {
   return `${learnInteractivesHubPath()}/${id}`;
 }
 
+export function isLearnInteractiveLabOutlineItem(item: { path?: string }): boolean {
+  return item.path?.startsWith(`${learnInteractivesHubPath()}/`) ?? false;
+}
+
 export function learnInteractiveIdFromPath(pathname: string): LearnInteractiveId | null {
   const prefix = `${learnInteractivesHubPath()}/`;
   if (!pathname.startsWith(prefix)) {

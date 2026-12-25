@@ -24,7 +24,7 @@ import {
 } from '@/lib/learn/sidebarLayout';
 import { learnLessonSlugFromPath } from '@/lib/learn/lessonPath';
 
-import TocIcon from 'public/icons/toc.svg';
+import PanelLeftOpenIcon from 'public/icons/panel-left-open.svg';
 
 import LearnSidebarChrome from './LearnSidebarChrome';
 import LearnMobileOutlineSheet, {
@@ -317,7 +317,7 @@ export default function LearnShell({ children }: LearnShellProps) {
               )}
               aria-label="Expand learn sidebar"
             >
-              <TocIcon
+              <PanelLeftOpenIcon
                 className="size-5 shrink-0 fill-current"
                 aria-hidden
               />

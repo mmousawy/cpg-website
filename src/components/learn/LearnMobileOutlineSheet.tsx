@@ -1,12 +1,14 @@
 'use client';
 
 import clsx from 'clsx';
+import { usePathname, useRouter } from 'next/navigation';
 
 import BottomSheet from '@/components/shared/BottomSheet';
 import { routes } from '@/config/routes';
 import { getLearnLessonBySlug } from '@/content/learn';
 import { useLearnSlideIndex } from '@/hooks/useLearnSlideIndex';
-import { slideHash } from '@/lib/learn/navigation';
+import { navigateToLearnSlide } from '@/lib/learn/navigation';
+import { outlineActiveRowClass } from '@/components/learn/outline/outlineStyles';
 import { learnSlideNavLabel } from '@/lib/learn/slideLabel';
 
 import ArrowLeftIcon from 'public/icons/arrow-left.svg';
@@ -37,20 +39,24 @@ export default function LearnMobileOutlineSheet({
   onViewChange,
   onTopicChosen,
 }: LearnMobileOutlineSheetProps) {
+  const router = useRouter();
+  const pathname = usePathname();
   const lesson = lessonSlug ? getLearnLessonBySlug(lessonSlug) : undefined;
   const slideCount = lesson?.slides.length ?? 0;
   const activeIndex = useLearnSlideIndex(slideCount, lessonSlug);
   const showingPages = view === 'pages' && lesson != null && slideCount > 0;
 
   const goToSlide = (index: number) => {
-    if (!lessonSlug) return;
-    const url = `${routes.learn.url}/${lessonSlug}${slideHash(index)}`;
-    if (`${window.location.pathname}${window.location.search}${window.location.hash}` === url) {
-      onClose();
+    if (!lessonSlug) {
       return;
     }
-    window.history.replaceState(null, '', url);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    navigateToLearnSlide({
+      slug: lessonSlug,
+      index,
+      learnBaseUrl: routes.learn.url,
+      pathname,
+      push: router.push,
+    });
     onClose();
   };
 
@@ -94,7 +100,7 @@ export default function LearnMobileOutlineSheet({
                         learnSlideNavRowClass,
                         'py-2',
                         isActive
-                          ? 'bg-primary/15 font-medium text-primary'
+                          ? outlineActiveRowClass
                           : 'text-foreground hover:bg-background-medium',
                       )}
                       aria-current={isActive ? 'step' : undefined}

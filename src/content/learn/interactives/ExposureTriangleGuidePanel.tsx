@@ -129,6 +129,7 @@ function CollapsibleGuideCard({
   open,
   onToggle,
   summary,
+  summaryContent,
   className,
   scrollable = false,
   children,
@@ -138,6 +139,7 @@ function CollapsibleGuideCard({
   open: boolean;
   onToggle: () => void;
   summary?: string;
+  summaryContent?: ReactNode;
   className?: string;
   scrollable?: boolean;
   children: ReactNode;
@@ -170,7 +172,14 @@ function CollapsibleGuideCard({
           >
             {title}
           </span>
-          {!open && summary ? (
+          {!open && summaryContent ? (
+            <div
+              className="mt-2 w-full min-w-0"
+            >
+              {summaryContent}
+            </div>
+          ) : null}
+          {!open && !summaryContent && summary ? (
             <span
               className="mt-1 block text-xs leading-snug text-foreground/65"
             >
@@ -216,9 +225,16 @@ function GoalRow({
     <li
       className="flex items-start gap-2"
     >
-      <StatusMark
-        tone={ok ? 'ok' : 'warn'}
-      />
+      {ok ? (
+        <CheckMiniSVG
+          className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+          aria-hidden
+        />
+      ) : (
+        <StatusMark
+          tone="warn"
+        />
+      )}
       <span
         className="min-w-0"
       >
@@ -251,8 +267,14 @@ function ExposureGoalPicker({
       className="bg-background-light"
     >
       <div
-        className="flex flex-col gap-2 px-3 pb-2.5"
+        className="flex flex-col gap-2 p-3 pt-1"
       >
+        <p
+          id="learn-exposure-checklist-legend"
+          className="text-xs leading-snug text-foreground/65"
+        >
+          Choose a goal for this exercise.
+        </p>
         {EXPOSURE_TRIANGLE_GOALS.map((entry) => {
           const selected = goal === entry.id;
           return (
@@ -307,9 +329,48 @@ function ExposureGoalPicker({
   );
 }
 
-function checklistSummary(items: { ok: boolean }[]): string {
-  const met = items.filter((item) => item.ok).length;
-  return `${met} of ${items.length} checks met`;
+function ChecklistProgress({ met, total }: { met: number; total: number }) {
+  const complete = total > 0 && met === total;
+  const percent = total > 0 ? Math.round((met / total) * 100) : 0;
+
+  return (
+    <div
+      className="w-full"
+    >
+      <div
+        className="h-2 w-full overflow-hidden rounded-full bg-foreground/10"
+        role="progressbar"
+        aria-valuenow={met}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-label={`${met} of ${total} checks met`}
+      >
+        <div
+          className={clsx(
+            'h-full rounded-full transition-[width,background-color] duration-300 ease-out motion-reduce:transition-none',
+            complete
+              ? 'bg-emerald-500 dark:bg-emerald-400'
+              : 'bg-primary',
+          )}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p
+        className={clsx(
+          'mt-1 text-xs leading-snug',
+          complete ? 'font-medium text-emerald-700 dark:text-emerald-300' : 'text-foreground/65',
+        )}
+      >
+        {met}
+        {' '}
+        of
+        {' '}
+        {total}
+        {' '}
+        checks met
+      </p>
+    </div>
+  );
 }
 
 function ExposureGoalChecklist({
@@ -338,6 +399,14 @@ function ExposureGoalChecklist({
     iso,
     focusPlane,
   });
+  const met = items.filter((item) => item.ok).length;
+  const total = items.length;
+  const progress = (
+    <ChecklistProgress
+      met={met}
+      total={total}
+    />
+  );
 
   return (
     <CollapsibleGuideCard
@@ -345,21 +414,20 @@ function ExposureGoalChecklist({
       title="Checklist"
       open={open}
       onToggle={onToggle}
-      summary={checklistSummary(items)}
+      summaryContent={progress}
       className="mt-3 bg-background-light"
     >
       <div
-        className="px-3 pb-2.5"
+        className="p-3 pt-0"
         aria-describedby="learn-exposure-checklist-legend"
       >
-        <p
-          id="learn-exposure-checklist-legend"
-          className="text-xs leading-snug text-foreground/65"
+        <div
+          className="mb-3 border-b border-border-color pb-3"
         >
-          Checks mean you meet the goal. Warnings mean you do not.
-        </p>
+          {progress}
+        </div>
         <ul
-          className="mt-2.5 flex flex-col gap-2 text-sm leading-relaxed text-foreground/85"
+          className="flex flex-col gap-2 text-sm leading-relaxed text-foreground/85"
         >
           {items.map((item) => (
             <GoalRow

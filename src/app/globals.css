@@ -876,6 +876,12 @@ html.learn-page .learn-shell {
   min-height: 0;
 }
 
+/* Learn sidebar: inset focus — ancestors use overflow-hidden and clip outlines. */
+html.learn-page .learn-shell aside :focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
 @media (max-width: 639px) {
   html.learn-page .mobile-main-bottom-spacer {
     display: none;

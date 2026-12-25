@@ -30,7 +30,7 @@ export const learnWideColumnClass = 'mx-auto w-full max-w-6xl';
 
 /** Slide / page list row — index column fits at most two tabular digits. */
 export const learnSlideNavRowClass =
-  'grid w-full grid-cols-[2ch_minmax(0,1fr)] items-start gap-x-1.5 rounded-lg py-1.5 pr-2 pl-0 text-left text-sm transition-colors';
+  'grid w-full grid-cols-[2ch_minmax(0,1fr)] items-start gap-x-1.5 rounded-md py-1.5 pr-2 pl-0 text-left text-sm transition-colors';
 
 export const learnSlideNavIndexClass =
   'text-right font-(family-name:--font-geist-mono) text-xs leading-5 tabular-nums text-foreground/55';
