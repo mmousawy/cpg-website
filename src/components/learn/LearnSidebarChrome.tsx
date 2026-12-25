@@ -32,7 +32,7 @@ export default function LearnSidebarChrome({
           )}
           aria-current={onLearnOverview ? 'page' : undefined}
         >
-          {routes.learn.label}
+          {routes.learn.hubLabel}
         </Link>
         <button
           type="button"

@@ -161,6 +161,15 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async redirects() {
+    return [
+      {
+        source: '/learn/interactives/thin-lens-rays',
+        destination: '/learn/interactives/field-camera',
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {

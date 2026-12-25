@@ -30,7 +30,7 @@ export default function LearnInteractivePreviewImage({
   return (
     <div
       className={clsx(
-        'relative overflow-hidden bg-[#101012] border border-border-color',
+        'learn-interactive-preview relative overflow-hidden border border-border-color',
         isThumb
           ? thumbClass
           : 'aspect-16/10 w-full',

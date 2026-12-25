@@ -70,3 +70,17 @@ export const outlineSlideIndexClass = clsx(
   'size-4 shrink-0 text-right font-(family-name:--font-geist-mono) text-xs leading-5',
   'tabular-nums text-foreground/55',
 );
+
+/** Hub section + nested item summaries — readable measure beside thumbnails. */
+export const learnOutlineHubSummaryClass = 'max-w-[50ch] leading-relaxed';
+
+/** Link rows with a trailing arrow — summary stays in the title column. */
+export const learnOutlineLinkCardTextGridClass =
+  'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 sm:gap-x-2.5';
+
+export const learnOutlineLinkCardSummaryClass =
+  'col-start-1 min-w-0 max-w-full leading-relaxed';
+
+/** Learning hub topic sections — one column by default; two columns from xl (~1080p). */
+export const learnOutlineHubSectionGridClass =
+  'grid grid-cols-1 gap-10 sm:gap-12 xl:grid-cols-2 xl:items-start xl:gap-x-10';

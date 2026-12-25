@@ -54,7 +54,7 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
     },
   },
   {
-    id: 'thin-lens-rays',
+    id: 'field-camera',
     title: 'Field camera',
     summary:
       'Walk a meadow in first person through a live viewfinder — aperture, shutter, ISO, and focus — or switch to a third-person optical bench with the sensor tucked in the corner.',
@@ -65,6 +65,10 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
     comingSoon: true,
   },
 ];
+
+/** Learn hub — broad definition of interactive labs. */
+export const learnInteractivesOutlineSummary =
+  'Diagrams and simulators with controls you can adjust in the browser.';
 
 const catalogById = new Map(
   learnInteractiveCatalog.map((entry) => [entry.id, entry]),

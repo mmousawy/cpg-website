@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { routes } from '@/config/routes';
 import {
   getLearnInteractiveEntry,
-  learnInteractivesHubPath,
   lessonTitleForInteractive,
 } from '@/content/learn/interactives/catalog';
 import type { LearnInteractiveId } from '@/content/learn/interactives/registry';
@@ -40,7 +39,7 @@ export default function LearnInteractiveStandalone({
   const lessonSlug = entry.lessonSlug;
   const lessonHref = lessonSlug ? `${routes.learn.url}/${lessonSlug}` : null;
   const lessonTitle = lessonTitleForInteractive(entry);
-  const isFieldCamera = interactiveId === 'thin-lens-rays';
+  const isFieldCamera = interactiveId === 'field-camera';
   const contentColumnClass = isFieldCamera
     ? 'mx-auto w-full max-w-7xl'
     : learnWideColumnClass;
@@ -64,28 +63,8 @@ export default function LearnInteractiveStandalone({
         <header
           className="mb-4 hidden sm:mb-6 sm:block"
         >
-          <p
-            className="text-sm font-medium text-foreground/60"
-          >
-            <Link
-              href={routes.learn.url}
-              prefetch={false}
-              className="text-primary hover:underline"
-            >
-              Learn
-            </Link>
-            {' '}
-            /{' '}
-            <Link
-              href={learnInteractivesHubPath()}
-              prefetch={false}
-              className="text-primary hover:underline"
-            >
-              Interactive labs
-            </Link>
-          </p>
           <div
-            className="mt-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
+            className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
           >
             <h1
               className="font-heading text-2xl font-semibold text-foreground"

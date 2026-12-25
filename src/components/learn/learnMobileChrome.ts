@@ -25,6 +25,10 @@ export const learnDesktopPageGutter = 'sm:px-8 lg:px-12';
 /** Centered column for overview, section landings, and learn home. */
 export const learnOverviewColumnClass = 'mx-auto w-full max-w-3xl';
 
+/** Learning hub (`/learn`) — widens from xl (~1080p desktops) for a two-column section grid. */
+export const learnHubOverviewColumnClass =
+  'mx-auto w-full max-w-3xl xl:max-w-6xl';
+
 /** Centered column for lesson slides and standalone interactives. */
 export const learnWideColumnClass = 'mx-auto w-full max-w-6xl';
 

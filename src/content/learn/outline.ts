@@ -2,6 +2,7 @@ import {
   learnInteractiveCatalog,
   learnInteractivesHubCard,
   learnInteractivePath,
+  learnInteractivesOutlineSummary,
 } from './interactives/catalog';
 
 export type LearnOutlineItem = {
@@ -33,8 +34,7 @@ export const learnOutline: LearnOutlineSection[] = [
   {
     title: 'Interactive Labs',
     path: '/learn/interactives',
-    summary:
-      'Hands-on diagrams and simulators from the lessons, each on its own page.',
+    summary: learnInteractivesOutlineSummary,
     imageSrc: learnInteractivesHubCard.src,
     imageAlt: learnInteractivesHubCard.alt,
     items: learnInteractiveCatalog.map((entry) => ({
@@ -73,7 +73,7 @@ export const learnOutline: LearnOutlineSection[] = [
   {
     title: 'In the field',
     path: '/learn/in-the-field',
-    summary: 'Lens choice, metering, and white balance when you are actually shooting.',
+    summary: 'Lens choice, metering, and white balance when you are shooting.',
     items: [
       { title: 'Lenses and focal length' },
       { title: 'Metering' },

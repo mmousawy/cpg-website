@@ -1008,6 +1008,22 @@ html.learn-presenter-fullscreen .learn-presenter .learn-presenter-slide {
   background: #101012;
 }
 
+/* Interactive lab catalog / outline thumbnails */
+.learn-interactive-preview {
+  background: var(--background-medium);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .learn-interactive-preview {
+    background: #101012;
+  }
+}
+
+:root.dark .learn-interactive-preview,
+:root.midnight .learn-interactive-preview {
+  background: #101012;
+}
+
 /*
  * Callout dots: embedded SVG <style> does not match SVGR-scoped class names,
  * so theme colors and interactive states live here.
@@ -1795,10 +1811,59 @@ html.reduce-motion *::after {
   background-image: none;
 }
 
-/* Learn topic tiles — accent wash + dark grain (stronger toward bottom-left). */
+/* Learn hub — section spine (aligns with topic tile center). */
+.learn-outline-hub-section::before {
+  content: '';
+  position: absolute;
+  top: 3rem;
+  bottom: 0;
+  left: 1.5rem;
+  width: 1px;
+  background: linear-gradient(
+    to bottom,
+    var(--learn-outline-spine-start, var(--border-color-strong)),
+    var(--background)
+  );
+  pointer-events: none;
+}
+
+@media (min-width: 640px) {
+  .learn-outline-hub-section::before {
+    top: 3.5rem;
+    left: 1.75rem;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .learn-outline-hub-section::before {
+    --learn-outline-spine-start: var(--border-color);
+  }
+}
+
+:root.dark .learn-outline-hub-section::before,
+:root.midnight .learn-outline-hub-section::before {
+  --learn-outline-spine-start: var(--border-color);
+}
+
+/* Learn topic hub tiles — accent wash + icon (light: soft wash; dark: dodge + grain). */
 .learn-topic-illustration {
   position: relative;
   isolation: isolate;
+  border-color: var(--border-color-strong);
+  background: var(--background-medium);
+  color: color-mix(in oklab, var(--topic-accent) 68%, var(--foreground));
+  --learn-topic-grain-url: url('/noise-dark.svg');
+  --learn-topic-grain-size: 220px 220px;
+  --learn-topic-grain-blend: soft-light;
+  --learn-topic-grain-filter: none;
+  --learn-topic-grain-opacity: 0.5;
+  --learn-topic-grain-mask: linear-gradient(
+    to top right,
+    #000 0%,
+    #000 24%,
+    rgb(0 0 0 / 42%) 52%,
+    transparent 80%
+  );
 }
 
 .learn-topic-illustration::before {
@@ -1808,6 +1873,137 @@ html.reduce-motion *::after {
   z-index: 0;
   border-radius: inherit;
   pointer-events: none;
+  mix-blend-mode: normal;
+  background-image: radial-gradient(
+    ellipse 165% 165% at 100% 0%,
+    color-mix(in oklab, var(--topic-accent) 58%, transparent) 0%,
+    color-mix(in oklab, var(--topic-accent) 32%, transparent) 32%,
+    color-mix(in oklab, var(--topic-accent) 12%, transparent) 56%,
+    transparent 80%
+  );
+}
+
+.learn-topic-illustration-primary {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  mix-blend-mode: soft-light;
+  opacity: 0.22;
+  background-image: radial-gradient(
+    ellipse 165% 165% at 100% 0%,
+    color-mix(in oklab, var(--primary) 45%, transparent) 0%,
+    color-mix(in oklab, var(--primary) 18%, transparent) 38%,
+    transparent 82%
+  );
+}
+
+.learn-topic-illustration::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: var(--learn-topic-grain-url);
+  background-repeat: repeat;
+  background-size: var(--learn-topic-grain-size);
+  mix-blend-mode: var(--learn-topic-grain-blend);
+  filter: var(--learn-topic-grain-filter);
+  opacity: var(--learn-topic-grain-opacity);
+  -webkit-mask-image: var(--learn-topic-grain-mask);
+  mask-image: var(--learn-topic-grain-mask);
+}
+
+.learn-topic-illustration__icon {
+  position: relative;
+  z-index: 10;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.14));
+}
+
+:root.light .learn-topic-illustration {
+  --learn-topic-grain-url: url('/noise-dark.svg');
+  --learn-topic-grain-size: 220px 220px;
+  --learn-topic-grain-blend: soft-light;
+  --learn-topic-grain-filter: none;
+  --learn-topic-grain-opacity: 0.5;
+  --learn-topic-grain-mask: linear-gradient(
+    to top right,
+    #000 0%,
+    #000 24%,
+    rgb(0 0 0 / 42%) 52%,
+    transparent 80%
+  );
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .learn-topic-illustration {
+    border-color: var(--border-color);
+    background: var(--background-light);
+    color: color-mix(in oklab, var(--topic-accent) 42%, var(--foreground));
+    --learn-topic-grain-url: url('/grain-noise.svg');
+    --learn-topic-grain-size: 92px 92px;
+    --learn-topic-grain-blend: multiply;
+    --learn-topic-grain-filter: contrast(260%) brightness(28%);
+    --learn-topic-grain-opacity: 0.72;
+    --learn-topic-grain-mask: linear-gradient(
+      to top right,
+      #000 0%,
+      #000 40%,
+      rgb(0 0 0 / 50%) 60%,
+      transparent 78%
+    );
+  }
+
+  :root:not(.light) .learn-topic-illustration::before {
+    mix-blend-mode: color-dodge;
+    background-image: radial-gradient(
+      ellipse 165% 165% at 100% 0%,
+      color-mix(in oklab, var(--topic-accent) 92%, transparent) 0%,
+      color-mix(in oklab, var(--topic-accent) 48%, transparent) 30%,
+      color-mix(in oklab, var(--topic-accent) 16%, transparent) 54%,
+      transparent 78%
+    );
+  }
+
+  :root:not(.light) .learn-topic-illustration-primary {
+    mix-blend-mode: multiply;
+    opacity: 0.38;
+    background-image: radial-gradient(
+      ellipse 165% 165% at 100% 0%,
+      color-mix(in oklab, var(--primary) 75%, transparent) 0%,
+      color-mix(in oklab, var(--primary) 28%, transparent) 36%,
+      transparent 82%
+    );
+  }
+
+  :root:not(.light) .learn-topic-illustration__icon {
+    filter: drop-shadow(1px 1px 0 rgb(0 0 0 / 0.45));
+  }
+}
+
+:root.dark .learn-topic-illustration,
+:root.midnight .learn-topic-illustration {
+  border-color: var(--border-color);
+  background: var(--background-light);
+  color: color-mix(in oklab, var(--topic-accent) 42%, var(--foreground));
+  --learn-topic-grain-url: url('/grain-noise.svg');
+  --learn-topic-grain-size: 92px 92px;
+  --learn-topic-grain-blend: multiply;
+  --learn-topic-grain-filter: contrast(260%) brightness(28%);
+  --learn-topic-grain-opacity: 0.72;
+  --learn-topic-grain-mask: linear-gradient(
+    to top right,
+    #000 0%,
+    #000 40%,
+    rgb(0 0 0 / 50%) 60%,
+    transparent 78%
+  );
+}
+
+:root.dark .learn-topic-illustration::before,
+:root.midnight .learn-topic-illustration::before {
   mix-blend-mode: color-dodge;
   background-image: radial-gradient(
     ellipse 165% 165% at 100% 0%,
@@ -1818,17 +2014,8 @@ html.reduce-motion *::after {
   );
 }
 
-:root.light .learn-topic-illustration::before {
-  mix-blend-mode: color-dodge;
-  opacity: 0.82;
-}
-
-.learn-topic-illustration-primary {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  pointer-events: none;
+:root.dark .learn-topic-illustration-primary,
+:root.midnight .learn-topic-illustration-primary {
   mix-blend-mode: multiply;
   opacity: 0.38;
   background-image: radial-gradient(
@@ -1839,34 +2026,9 @@ html.reduce-motion *::after {
   );
 }
 
-/* Dark noise × multiply — no gray lift; fades out toward top-right accent. */
-.learn-topic-illustration::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: inherit;
-  pointer-events: none;
-  background-image: url('/grain-noise.svg');
-  background-repeat: repeat;
-  background-size: 92px 92px;
-  mix-blend-mode: multiply;
-  filter: contrast(260%) brightness(28%);
-  opacity: 0.72;
-  -webkit-mask-image: linear-gradient(
-    to top right,
-    #000 0%,
-    #000 40%,
-    rgb(0 0 0 / 50%) 60%,
-    transparent 78%
-  );
-  mask-image: linear-gradient(
-    to top right,
-    #000 0%,
-    #000 40%,
-    rgb(0 0 0 / 50%) 60%,
-    transparent 78%
-  );
+:root.dark .learn-topic-illustration__icon,
+:root.midnight .learn-topic-illustration__icon {
+  filter: drop-shadow(1px 1px 0 rgb(0 0 0 / 0.45));
 }
 
 /* Stats chart type toggle — subtle inset track */

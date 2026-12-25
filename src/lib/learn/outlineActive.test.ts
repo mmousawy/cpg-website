@@ -14,7 +14,7 @@ describe('learnOutlineSectionContainsActive', () => {
 
     const labs = learnOutline.find((section) => section.title === 'Interactive Labs');
     expect(labs).toBeDefined();
-    expect(learnOutlineSectionContainsActive(labs!, null, '/learn/interactives/thin-lens-rays'))
+    expect(learnOutlineSectionContainsActive(labs!, null, '/learn/interactives/field-camera'))
       .toBe(true);
   });
 });

@@ -47,21 +47,8 @@ export default function LearnSectionOverview({ section }: LearnSectionOverviewPr
         <header
           className="mb-8 hidden sm:block"
         >
-          <p
-            className="text-sm font-medium text-foreground/60"
-          >
-            <Link
-              href={routes.learn.url}
-              prefetch={false}
-              className="text-primary hover:underline"
-            >
-              Learn
-            </Link>
-            {' '}
-            / {section.title}
-          </p>
           <h1
-            className="mt-2 font-heading text-3xl font-semibold text-foreground sm:text-4xl"
+            className="font-heading text-3xl font-semibold text-foreground sm:text-4xl"
           >
             {section.title}
           </h1>

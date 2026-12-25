@@ -41,13 +41,10 @@ export default function LearnTopicIllustration({
   return (
     <span
       className={clsx(
-        'learn-topic-illustration flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-color bg-background-light sm:size-14',
+        'learn-topic-illustration flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border sm:size-14',
         className,
       )}
-      style={{
-        '--topic-accent': accent,
-        color: `color-mix(in oklab, ${accent} 42%, var(--foreground))`,
-      } as CSSProperties}
+      style={{ '--topic-accent': accent } as CSSProperties}
       aria-hidden
     >
       <span
@@ -55,7 +52,7 @@ export default function LearnTopicIllustration({
         aria-hidden
       />
       <Illustration
-        className="relative z-10 size-8 drop-shadow-[1px_1px_0_rgb(0_0_0_/_0.45)] sm:size-9"
+        className="learn-topic-illustration__icon size-8 sm:size-9"
       />
     </span>
   );

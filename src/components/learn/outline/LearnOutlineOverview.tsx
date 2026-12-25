@@ -8,6 +8,10 @@ import { learnOutline } from '@/content/learn/outline';
 import LearnTopicIllustration from '../LearnTopicIllustration';
 
 import OutlineItemList from './OutlineItemList';
+import {
+  learnOutlineHubSectionGridClass,
+  learnOutlineHubSummaryClass,
+} from './outlineStyles';
 import type { LearnOutlineSectionsProps } from './types';
 
 type LearnOutlineOverviewProps = Pick<
@@ -30,7 +34,7 @@ export default function LearnOutlineOverview({
 
   return (
     <div
-      className="flex flex-col gap-10 sm:gap-12"
+      className={learnOutlineHubSectionGridClass}
     >
       {learnOutline.map((section) => {
         const sectionActive = section.path
@@ -43,11 +47,11 @@ export default function LearnOutlineOverview({
               path={section.path}
             />
             <div
-              className="min-w-0 flex-1"
+              className="flex min-w-0 flex-1 flex-col"
             >
               <h2
                 className={clsx(
-                  'font-heading text-xl font-semibold text-foreground transition-colors sm:text-2xl',
+                  'font-heading text-xl font-semibold leading-tight text-foreground transition-colors sm:text-2xl',
                   section.path && 'group-hover:text-primary',
                   sectionActive && 'text-primary',
                 )}
@@ -56,7 +60,10 @@ export default function LearnOutlineOverview({
               </h2>
               {section.summary ? (
                 <p
-                  className="mt-1 text-sm leading-relaxed text-foreground/70 sm:text-base"
+                  className={clsx(
+                    learnOutlineHubSummaryClass,
+                    'text-sm leading-snug text-foreground/70 sm:text-base',
+                  )}
                 >
                   {section.summary}
                 </p>
@@ -68,7 +75,7 @@ export default function LearnOutlineOverview({
         return (
           <section
             key={section.title}
-            className="relative flex flex-col gap-3 before:absolute before:top-12 before:bottom-0 before:left-6 before:w-px before:bg-linear-to-b before:from-border-color before:to-background sm:before:top-14 sm:before:left-7"
+            className="learn-outline-hub-section relative flex min-w-0 flex-col gap-3"
           >
             {section.path ? (
               <Link

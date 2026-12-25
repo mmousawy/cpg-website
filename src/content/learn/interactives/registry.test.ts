@@ -25,7 +25,7 @@ describe('learn interactives registry', () => {
   });
 
   it('marks unfinished labs as coming soon', () => {
-    expect(learnInteractiveCatalog.find((entry) => entry.id === 'thin-lens-rays')?.comingSoon)
+    expect(learnInteractiveCatalog.find((entry) => entry.id === 'field-camera')?.comingSoon)
       .toBe(true);
   });
 

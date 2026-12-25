@@ -1,9 +1,16 @@
+import clsx from 'clsx';
 import Link from 'next/link';
 
 import { routes } from '@/config/routes';
 import type { LearnInteractiveCatalogEntry } from '@/content/learn/interactives/catalog';
 import { learnInteractivePath, lessonTitleForInteractive } from '@/content/learn/interactives/catalog';
 
+import ArrowRightSVG from 'public/icons/arrow-right.svg';
+
+import {
+  learnOutlineLinkCardSummaryClass,
+  learnOutlineLinkCardTextGridClass,
+} from './outline/outlineStyles';
 import LearnInteractivePreviewImage from './LearnInteractivePreviewImage';
 import LearnSoonBadge from './LearnSoonBadge';
 
@@ -31,26 +38,42 @@ export default function LearnInteractiveCatalogCard({
         priority={priorityImage}
       />
       <div
-        className="min-w-0 flex-1"
+        className={
+          comingSoon
+            ? 'min-w-0 flex-1'
+            : learnOutlineLinkCardTextGridClass
+        }
       >
         <span
           className={
             comingSoon
-              ? 'inline-flex flex-wrap items-center gap-1.5 text-base font-medium text-foreground/45 sm:text-lg'
-              : 'text-base font-medium text-foreground transition-colors group-hover:text-primary sm:text-lg'
+              ? 'inline-flex min-w-0 flex-wrap items-center gap-1.5 text-base font-medium text-foreground/45 sm:text-lg'
+              : 'col-start-1 row-start-1 min-w-0 text-base font-medium text-foreground transition-colors group-hover:text-primary sm:text-lg'
           }
         >
-          <span>{entry.title}</span>
           {comingSoon ? (
-            <LearnSoonBadge />
-          ) : null}
+            <>
+              <span>{entry.title}</span>
+              <LearnSoonBadge />
+            </>
+          ) : (
+            entry.title
+          )}
         </span>
+        {!comingSoon ? (
+          <ArrowRightSVG
+            aria-hidden
+            className="col-start-2 row-start-1 size-5 shrink-0 translate-y-0.5 fill-foreground/35 transition-[fill,transform] group-hover:translate-x-0.5 group-hover:fill-primary sm:translate-y-1"
+          />
+        ) : null}
         <p
-          className={
+          className={clsx(
             comingSoon
-              ? 'mt-1 text-sm leading-relaxed text-foreground/45'
-              : 'mt-1 text-sm leading-relaxed text-foreground/75'
-          }
+              ? 'mt-1 max-w-[50ch] leading-relaxed'
+              : learnOutlineLinkCardSummaryClass,
+            'text-sm',
+            comingSoon ? 'text-foreground/45' : 'text-foreground/75',
+          )}
         >
           {entry.summary}
         </p>
@@ -76,14 +99,14 @@ export default function LearnInteractiveCatalogCard({
         <Link
           href={learnInteractivePath(entry.id)}
           prefetch={false}
-          className="group flex gap-3 px-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-4 sm:px-4 sm:py-4"
+          className="group flex items-start gap-3 px-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:gap-4 sm:px-4 sm:py-4"
         >
           {body}
         </Link>
       )}
       {!comingSoon && lessonHref && lessonTitle ? (
         <p
-          className="border-t border-border-color px-3 py-2 text-sm text-foreground/55 sm:px-4"
+          className="border-t border-border-color bg-background-medium px-3 py-2 text-sm text-foreground/55 sm:px-4"
         >
           From lesson:{' '}
           <Link
