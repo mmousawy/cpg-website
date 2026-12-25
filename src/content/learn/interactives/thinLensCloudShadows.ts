@@ -191,9 +191,9 @@ float thinLensCloudBanksFromUv(vec2 uv) {
 }
 
 float thinLensCloudCoverWorld(vec2 worldXZ, float time) {
-  vec3 planetC = vec3(0.0, -TL_R0, 0.0);
   vec3 pos = vec3(worldXZ.x * 18.0, TL_CAM_H + TL_CLOUD_H0 + 800.0, worldXZ.y * 18.0);
-  return clamp(tlSampleCloudAt(pos, time), 0.0, 1.0);
+  float cld = tlCloudSTSky(pos + tlCloudWind(time) + tlCloudSeedShift(), time) * TL_CLOUDY;
+  return clamp(cld, 0.0, 1.0);
 }
 
 /**
@@ -240,7 +240,7 @@ vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
   for (float i = 0.0; i < 4.0; i += 1.0) {
     float ti = t0 + stepLen * (i + 0.5);
     vec3 p = cameraPos + d * ti;
-    float dens = tlSampleCloudAtSkyFiltered(p, d, time) * horizonFade;
+    float dens = tlSampleCloudAtSky(p, time) * horizonFade;
     peakDens = max(peakDens, dens);
 
     float od = dens * sigma * stepLen;

@@ -35,6 +35,7 @@
     "db:report-deletion": "npx tsx scripts/report-account-deletion-status.ts",
     "db:sync": "node scripts/sync-remote-database.mjs",
     "measure:model-footprints": "node scripts/measure-model-footprints.mjs",
+    "bake:field-camera-grass": "npx tsx scripts/bake-field-camera-grass-maps.ts",
     "canon:callouts": "npx tsx scripts/canon-callout-mapper.ts",
     "canon:callouts:side-back": "npx tsx scripts/canon-callout-mapper.ts -- --diagram side-back",
     "canon:theme": "node scripts/theme-canon-manual-svgs.mjs",

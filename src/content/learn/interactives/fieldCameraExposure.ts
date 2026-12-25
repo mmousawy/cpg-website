@@ -40,10 +40,12 @@ export const FIELD_ISO_DEFAULT_INDEX = 1;
 
 const SHUTTER_REF = 1 / 125;
 const ISO_REF = 200;
+/** Display gain per ISO stop — high ISO should read as a clear brightness lift. */
+const ISO_GAIN_PER_STOP = 0.32;
 
 /**
- * Soft exposure brightness for the live sensor view. Aperture still drives
- * depth of field separately; shutter and ISO only lift or crush the grade.
+ * Exposure brightness for the live sensor view. Aperture still drives
+ * depth of field separately; shutter stays soft, ISO lifts the scene hard.
  */
 export function fieldCameraExposureBrightness(
   fNumber: number,
@@ -53,17 +55,16 @@ export function fieldCameraExposureBrightness(
   const aperture = apertureBrightnessMultiplier(fNumber);
   const shutterStops = Math.log2(Math.max(shutterSec, 1e-6) / SHUTTER_REF);
   const isoStops = Math.log2(Math.max(iso, 1) / ISO_REF);
-  const visual = 2 ** (Math.tanh((shutterStops + isoStops) / 3.2) * 0.9);
-  return Math.min(1.5, Math.max(0.5, aperture * visual));
+  const shutterVisual = 2 ** (Math.tanh(shutterStops / 3.2) * 0.9);
+  const isoVisual = 2 ** (isoStops * ISO_GAIN_PER_STOP);
+  return Math.min(3.4, Math.max(0.28, aperture * shutterVisual * isoVisual));
 }
 
 /**
- * Scene sun/fill gain for the 3D meadow. Post ({@link fieldCameraExposureBrightness})
- * already encodes the exposure triangle; pushing the same factor into lights washes
- * highlights and flattens color before DoF / flare / grade.
+ * Scene sun/fill gain for the 3D meadow. Follows exposure so high ISO
+ * actually brightens the live view, with a soft curve so the sun disk holds.
  */
 export function fieldCameraSceneLightScale(postExposure: number): number {
-  const e = Math.max(0.5, Math.min(1.5, postExposure));
-  const t = (e - 0.5) / 1.0;
-  return 0.7 + t * 0.22;
+  const e = Math.max(0.28, Math.min(3.4, postExposure));
+  return Math.max(0.28, 0.81 * e ** 0.72);
 }

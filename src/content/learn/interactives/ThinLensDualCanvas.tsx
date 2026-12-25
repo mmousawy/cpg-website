@@ -24,9 +24,8 @@ import {
 
 import type { FieldCameraCollider } from './fieldCameraCollision';
 import FieldCameraHud from './FieldCameraHud';
-import IsoNoiseGrainOverlay from './IsoNoiseGrainOverlay';
-import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
 import { ThinLensAmbientOcclusion } from './ThinLensAmbientOcclusion';
+import { preloadFieldCameraAssets } from './thinLensFieldCameraAssets';
 import ThinLensWorld from './ThinLensWorld';
 import ThinLensSensorCanvas from './ThinLensSensorCanvas';
 import { THIN_LENS_BENCH_GL_PROPS } from './ThinLensWebGLSupport';
@@ -738,9 +737,6 @@ function BenchScene({
         multisampling={2}
         enableNormalPass
       >
-        <ThinLensAtmosphericFogPass
-          bench
-        />
         <ThinLensAmbientOcclusion />
       </EffectComposer>
     </>
@@ -848,6 +844,24 @@ export default function ThinLensDualCanvas({
   const benchRef = useRef<HTMLDivElement>(null);
   const firstPersonRef = useRef<HTMLDivElement>(null);
   const [shutterSignal, setShutterSignal] = useState(0);
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [assetError, setAssetError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    preloadFieldCameraAssets()
+      .then(() => {
+        if (!cancelled) setAssetsReady(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setAssetError(error instanceof Error ? error.message : 'Failed to load meadow');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const onShutter = useCallback(() => {
     setShutterSignal((n) => n + 1);
@@ -988,6 +1002,21 @@ export default function ThinLensDualCanvas({
     onFocusMetersChange,
   } as const;
 
+  if (!assetsReady) {
+    return (
+      <div
+        className="relative flex h-[min(78vh,720px)] min-h-[320px] w-full items-center justify-center overflow-hidden rounded-xl border border-border-color bg-[#14181f]"
+        aria-labelledby={summaryId}
+      >
+        <p
+          className="font-mono text-xs tracking-wide text-white/70"
+        >
+          {assetError ?? 'Loading meadow…'}
+        </p>
+      </div>
+    );
+  }
+
   if (viewMode === 'first') {
     return (
       <div
@@ -1031,11 +1060,10 @@ export default function ThinLensDualCanvas({
               fNumber={fNumber}
               focusDistance={focusDistance}
               exposureBrightness={exposureBrightness}
+              isoNoiseOpacity={isoGrain.opacity}
+              isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
               onAutoFocusMeters={onFocusMetersChange}
               shutterSignal={shutterSignal}
-            />
-            <IsoNoiseGrainOverlay
-              grain={isoGrain}
             />
             {locomotion.stickVisual ? (
               <VirtualStick
@@ -1078,13 +1106,15 @@ export default function ThinLensDualCanvas({
         <Canvas
           orthographic
           shadows
-          dpr={[1, 1.5]}
+          dpr={[1, 1.25]}
           gl={THIN_LENS_BENCH_GL_PROPS}
           style={{ touchAction: 'none', width: '100%', height: '100%' }}
           onCreated={({ gl }) => {
             gl.setClearColor('#5a7388', 1);
             gl.shadowMap.enabled = true;
             gl.shadowMap.type = PCFShadowMap;
+            gl.shadowMap.autoUpdate = false;
+            gl.shadowMap.needsUpdate = true;
           }}
         >
           <BenchScene
@@ -1119,10 +1149,9 @@ export default function ThinLensDualCanvas({
           fNumber={fNumber}
           focusDistance={focusDistance}
           exposureBrightness={exposureBrightness}
+          isoNoiseOpacity={isoGrain.opacity}
+          isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
           pointerEvents="none"
-        />
-        <IsoNoiseGrainOverlay
-          grain={isoGrain}
         />
         <p
           className="pointer-events-none absolute bottom-1 left-2 right-2 text-[10px] font-medium tracking-wide text-white/55"

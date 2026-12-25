@@ -18,7 +18,6 @@ import {
   Color,
   DirectionalLight,
   DoubleSide,
-  Frustum,
   HemisphereLight,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -27,15 +26,12 @@ import {
   OrthographicCamera as ThreeOrthographicCamera,
   MeshLambertMaterial,
   type Material,
-  Object3D as ThreeObject3D,
   Quaternion,
   ShaderMaterial,
-  Sphere,
   SphereGeometry,
   SRGBColorSpace,
   Vector3,
   type Group,
-  type Object3D,
 } from 'three';
 
 import {
@@ -81,6 +77,10 @@ import {
   type GrassFieldTextures,
 } from './thinLensGrassTextures';
 import {
+  getForestPrototype,
+  writeForestInstanceMatrix,
+} from './thinLensForestInstances';
+import {
   FAR_TERRAIN_HALF,
   meadowSurfaceColor,
   type MeadowShadeSample,
@@ -120,6 +120,11 @@ const SHADER_SRGB_FRAG_OUTPUT = /* glsl */ `
         #include <colorspace_fragment>
 `;
 
+/** Sensor composer applies ACES — sky only converts authored sRGB to linear HDR. */
+const SHADER_SENSOR_LINEAR_FRAG_OUTPUT = /* glsl */ `
+        gl_FragColor = vec4(sRGBTransferEOTF(vec4(col, 1.0)).rgb, 1.0);
+`;
+
 const _meadowVertColor = new Color();
 
 export type ThinLensWorldMode = 'bench' | 'sensor';
@@ -148,6 +153,7 @@ function useScaledTreeClone(
 ) {
   const { scene } = useGLTF(url);
   return useMemo(() => {
+    getForestPrototype(url, scene);
     const clone = scene.clone(true);
     const box = new Box3().setFromObject(clone);
     const size = new Vector3();
@@ -160,19 +166,9 @@ function useScaledTreeClone(
       if (!mesh.isMesh) return;
       mesh.castShadow = castShadow;
       mesh.receiveShadow = true;
-      if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map((mat) => {
-          const cloned = mat.clone();
-          applyCloudShadows(cloned);
-          return cloned;
-        });
-      } else if (mesh.material) {
-        mesh.material = mesh.material.clone();
-        applyCloudShadows(mesh.material);
-      }
     });
     return clone;
-  }, [castShadow, height, scene]);
+  }, [castShadow, height, scene, url]);
 }
 
 function GlbTree({
@@ -276,24 +272,12 @@ function TreeMesh3D({
       lateralZ={tree.lateralZ}
       height={tree.height || TREE_DISPLAY_HEIGHT}
       interactive={interactive}
+      sway={false}
       onPointerDown={onPointerDown}
     />
   );
 }
 
-/** Mount this many GLB clones per frame so load doesn’t hitch. */
-const FOREST_MOUNT_BATCH = 12;
-
-/**
- * Distance LOD bands from the thin-lens camera body (not the orbiting
- * isometric view cam). XZ-only so height doesn’t skew the rings.
- * Bench uses tight rings; sensor keeps subjects out near the clip plane so
- * telephoto / far focus doesn’t make the world vanish.
- */
-const LOD_PROP_NEAR = 900;
-const LOD_PROP_MID = 1600;
-const LOD_PROP_FAR_BENCH = 2800;
-const LOD_PROP_FAR_SENSOR = 12000;
 /** Single ground mesh resolution (tiled LODs left visible seams). */
 /** Segment density for the lawn-sized mesh (was tuned for the old 7200 square). */
 /** Valley mesh. Rings outside this share its edge so the seam doesn't gap. */
@@ -306,50 +290,74 @@ const GROUND_WALL_SEGMENTS = 48;
 /** Short earth lip under the meadow (scene units). */
 const GROUND_SLAB_DEPTH = 180;
 
-const _lodFrustum = new Frustum();
-const _lodProjScreen = new Matrix4();
-const _lodSphere = new Sphere();
+const _forestInstanceMatrix = new Matrix4();
 
-function distanceLodFromCamera(
-  camX: number,
-  camZ: number,
-  x: number,
-  z: number,
-  near: number,
-  mid: number,
-  far: number,
-): 0 | 1 | 2 | 3 {
-  const dx = camX - x;
-  const dz = camZ - z;
-  const d = Math.sqrt(dx * dx + dz * dz);
-  if (d > far) return 3;
-  if (d > mid) return 2;
-  if (d > near) return 1;
-  return 0;
-}
+function ForestModelInstances({
+  url,
+  poses,
+}: {
+  url: TreeModelUrl;
+  poses: readonly ForestTreePose[];
+}) {
+  const { scene } = useGLTF(url);
+  const gl = useThree((state) => state.gl);
+  const prototype = useMemo(() => getForestPrototype(url, scene), [scene, url]);
 
-function setMeshCastShadow(root: Object3D, enabled: boolean) {
-  root.traverse((obj) => {
-    const mesh = obj as Mesh;
-    if (mesh.isMesh) mesh.castShadow = enabled;
-  });
+  const meshes = useMemo(() => {
+    if (poses.length === 0) return [];
+    return prototype.parts.map((part) => {
+      const mesh = new InstancedMesh(part.geometry, part.material, poses.length);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      for (let i = 0; i < poses.length; i += 1) {
+        const pose = poses[i]!;
+        writeForestInstanceMatrix(
+          _forestInstanceMatrix,
+          prototype,
+          part.localMatrix,
+          pose.worldX,
+          pose.worldY,
+          pose.lateralZ,
+          pose.height,
+          pose.rotationY,
+        );
+        mesh.setMatrixAt(i, _forestInstanceMatrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      return mesh;
+    });
+  }, [poses, prototype]);
+
+  useLayoutEffect(() => {
+    gl.shadowMap.needsUpdate = true;
+  }, [gl, meshes]);
+
+  useEffect(() => () => {
+    for (const mesh of meshes) mesh.dispose();
+  }, [meshes]);
+
+  if (meshes.length === 0) return null;
+
+  return (
+    <group>
+      {meshes.map((mesh, index) => (
+        <primitive
+          key={`${url}-${index}`}
+          object={mesh}
+          dispose={null}
+        />
+      ))}
+    </group>
+  );
 }
 
 function ForestTrees({
-  cameraView,
   interactiveTrees,
-  bench,
 }: {
-  cameraView: ThinLensCameraView;
   interactiveTrees: readonly ThinLensTreeView[];
-  /** Iso bench: frustum-cull off-screen props; live view uses distance only. */
-  bench: boolean;
 }) {
-  const rootRefs = useRef<(Group | null)[]>([]);
-  const [mountedCount, setMountedCount] = useState(0);
-  const camX = cameraView.frontLensX;
-  const camZ = cameraView.lateralZ;
-
   const poses = useMemo(
     () => buildRandomForestPoses({
       seed: 0x7e3a91c2,
@@ -365,106 +373,25 @@ function ForestTrees({
     [],
   );
 
-  const spheres = useMemo(
-    () => poses.map((pose) => {
-      const sphere = new Sphere();
-      sphere.center.set(
-        pose.worldX,
-        pose.worldY + pose.height * 0.45,
-        pose.lateralZ,
-      );
-      sphere.radius = Math.max(pose.height * 0.7, 28);
-      return sphere;
-    }),
-    [poses],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    let count = 0;
-    const pump = () => {
-      if (cancelled) return;
-      count = Math.min(poses.length, count + FOREST_MOUNT_BATCH);
-      setMountedCount(count);
-      if (count < poses.length) {
-        requestAnimationFrame(pump);
-      }
-    };
-    const idle = window.requestIdleCallback?.(
-      () => requestAnimationFrame(pump),
-      { timeout: 400 },
-    );
-    if (idle == null) {
-      const t = window.setTimeout(() => requestAnimationFrame(pump), 50);
-      return () => {
-        cancelled = true;
-        window.clearTimeout(t);
-      };
+  const posesByUrl = useMemo(() => {
+    const grouped = new Map<TreeModelUrl, ForestTreePose[]>();
+    for (const url of TREE_MODEL_URLS) grouped.set(url, []);
+    for (const pose of poses) {
+      grouped.get(pose.url)?.push(pose);
     }
-    return () => {
-      cancelled = true;
-      window.cancelIdleCallback?.(idle);
-    };
-  }, [poses.length]);
-
-  useFrame(({ camera }) => {
-    camera.updateMatrixWorld();
-    _lodProjScreen.multiplyMatrices(
-      camera.projectionMatrix,
-      camera.matrixWorldInverse,
-    );
-    _lodFrustum.setFromProjectionMatrix(_lodProjScreen);
-    const limit = mountedCount;
-    for (let i = 0; i < limit; i += 1) {
-      const root = rootRefs.current[i];
-      if (!root) continue;
-      const sphere = spheres[i]!;
-      _lodSphere.copy(sphere);
-      const inView = _lodFrustum.intersectsSphere(_lodSphere);
-      const distLod = distanceLodFromCamera(
-        camX,
-        camZ,
-        sphere.center.x,
-        sphere.center.z,
-        LOD_PROP_NEAR,
-        LOD_PROP_MID,
-        bench ? LOD_PROP_FAR_BENCH : LOD_PROP_FAR_SENSOR,
-      );
-      /**
-       * Iso bench: drop fully off-screen props.
-       * Live view: keep in-range trees drawn (and casting) even when the
-       * canopy leaves the camera frustum — otherwise shadows that still
-       * fall into frame vanish with the mesh (Three skips invisible casters).
-       */
-      const lod = bench && !inView ? 3 : distLod;
-      if (root.userData.lod === lod && root.userData.bench === bench) continue;
-      root.userData.lod = lod;
-      root.userData.bench = bench;
-      root.visible = lod < 3;
-      setMeshCastShadow(root, lod < 3);
-      root.userData.swayActive = lod === 0 && inView;
-    }
-  });
+    return grouped;
+  }, [poses]);
 
   return (
     <group>
-      {poses.slice(0, mountedCount).map((pose: ForestTreePose, index) => (
+      {TREE_MODEL_URLS.map((url) => (
         <Suspense
-          key={pose.key}
+          key={url}
           fallback={null}
         >
-          <GlbTree
-            url={pose.url}
-            worldX={pose.worldX}
-            worldY={pose.worldY}
-            lateralZ={pose.lateralZ}
-            height={pose.height}
-            rotationY={pose.rotationY}
-            castShadow
-            sway={pose.kind === 'tree'}
-            rootRef={(group) => {
-              rootRefs.current[index] = group;
-            }}
+          <ForestModelInstances
+            url={url}
+            poses={posesByUrl.get(url) ?? []}
           />
         </Suspense>
       ))}
@@ -768,6 +695,7 @@ function FocusBandGradient({
   const material = useStableShaderMaterial(() => new ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    fog: false,
     side: DoubleSide,
     uniforms: {
       uColor: { value: new Color('#f59e0b') },
@@ -864,6 +792,7 @@ function FovFrustum({
   const volumeMaterial = useStableShaderMaterial(() => new ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    fog: false,
     side: DoubleSide,
     uniforms: {
       uColor: { value: new Color('#38bdf8') },
@@ -961,6 +890,7 @@ function FrustumWire({
   const material = useStableShaderMaterial(() => new ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    fog: false,
     uniforms: {
       uColor: { value: new Color('#38bdf8') },
       uFadeStart: { value: FOV_FADE_START_DEPTH },
@@ -1064,18 +994,6 @@ function buildGroundSlabGeometry(
  * and no seam.
  */
 let worldTerrainGeometry: BufferGeometry | null = null;
-let terrainColorScratch: Float32Array | null = null;
-let terrainColorCursor = 0;
-let terrainColorsReady = false;
-let terrainColorPump: Promise<void> | null = null;
-
-/** Flat meadow green until the real vertex colors stream in. */
-const TERRAIN_FLAT_COLOR = new Color().setRGB(
-  0x4d / 255,
-  0x5c / 255,
-  0x44 / 255,
-  SRGBColorSpace,
-);
 
 function buildWorldTerrainGeometry(): BufferGeometry {
   const positions: number[] = [];
@@ -1173,13 +1091,33 @@ function buildWorldTerrainGeometry(): BufferGeometry {
   geo.setIndex(indices);
   geo.computeVertexNormals();
   const colors = new Float32Array(positionArray.length);
-  const flatR = TERRAIN_FLAT_COLOR.r;
-  const flatG = TERRAIN_FLAT_COLOR.g;
-  const flatB = TERRAIN_FLAT_COLOR.b;
-  for (let i = 0; i < colors.length; i += 3) {
-    colors[i] = flatR;
-    colors[i + 1] = flatG;
-    colors[i + 2] = flatB;
+  const position = geo.getAttribute('position');
+  const normal = geo.getAttribute('normal');
+  for (let i = 0; i < position.count; i += 1) {
+    const i3 = i * 3;
+    let nx = normal.getX(i);
+    let ny = normal.getY(i);
+    let nz = normal.getZ(i);
+    if (ny < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+    const shade: MeadowShadeSample = {
+      y: position.getY(i),
+      nx,
+      ny,
+      nz,
+    };
+    const [r, g, b] = meadowSurfaceColor(
+      position.getX(i),
+      position.getZ(i),
+      shade,
+    );
+    _meadowVertColor.setRGB(r, g, b, SRGBColorSpace);
+    colors[i3] = _meadowVertColor.r;
+    colors[i3 + 1] = _meadowVertColor.g;
+    colors[i3 + 2] = _meadowVertColor.b;
   }
   geo.setAttribute('color', new BufferAttribute(colors, 3));
   return geo;
@@ -1190,79 +1128,9 @@ function getWorldTerrainGeometry(): BufferGeometry {
   return worldTerrainGeometry;
 }
 
-/** Spread vertex colors across frames. Heights are already in the mesh. */
-function paintTerrainColorSlice(budgetMs: number): boolean {
-  const geo = worldTerrainGeometry;
-  if (!geo || terrainColorsReady) return true;
-  const position = geo.getAttribute('position');
-  const normal = geo.getAttribute('normal');
-  const color = geo.getAttribute('color');
-  const colorArray = color.array as Float32Array;
-  if (!terrainColorScratch || terrainColorScratch.length !== colorArray.length) {
-    terrainColorScratch = new Float32Array(colorArray.length);
-  }
-  const scratch = terrainColorScratch;
-  const count = position.count;
-  const t0 = performance.now();
-  while (terrainColorCursor < count && performance.now() - t0 < budgetMs) {
-    const end = Math.min(count, terrainColorCursor + 480);
-    for (; terrainColorCursor < end; terrainColorCursor += 1) {
-      const i3 = terrainColorCursor * 3;
-      let nx = normal.getX(terrainColorCursor);
-      let ny = normal.getY(terrainColorCursor);
-      let nz = normal.getZ(terrainColorCursor);
-      if (ny < 0) {
-        nx = -nx;
-        ny = -ny;
-        nz = -nz;
-      }
-      const shade: MeadowShadeSample = {
-        y: position.getY(terrainColorCursor),
-        nx,
-        ny,
-        nz,
-      };
-      const [r, g, b] = meadowSurfaceColor(
-        position.getX(terrainColorCursor),
-        position.getZ(terrainColorCursor),
-        shade,
-      );
-      _meadowVertColor.setRGB(r, g, b, SRGBColorSpace);
-      scratch[i3] = _meadowVertColor.r;
-      scratch[i3 + 1] = _meadowVertColor.g;
-      scratch[i3 + 2] = _meadowVertColor.b;
-    }
-  }
-  if (terrainColorCursor < count) return false;
-  colorArray.set(scratch);
-  color.needsUpdate = true;
-  terrainColorScratch = null;
-  terrainColorsReady = true;
-  return true;
-}
-
-function ensureTerrainVertexColors() {
-  if (terrainColorsReady || terrainColorPump) return;
-  getWorldTerrainGeometry();
-  terrainColorPump = new Promise((resolve) => {
-    const step = () => {
-      if (paintTerrainColorSlice(8)) {
-        resolve();
-        return;
-      }
-      requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
-}
-
 /** Meadow top + deep earth cuboid so the grid reads as a tall pedestal. */
 function Ground() {
   const terrainGeometry = useMemo(() => getWorldTerrainGeometry(), []);
-
-  useEffect(() => {
-    ensureTerrainVertexColors();
-  }, []);
 
   const slabGeometry = useMemo(
     () => buildGroundSlabGeometry(
@@ -1276,6 +1144,7 @@ function Ground() {
   /** Short brown dirt lip — light mottling only, not a busy soil map. */
   const dirtMaterial = useStableShaderMaterial(() => new ShaderMaterial({
     lights: false,
+    fog: true,
     uniforms: {
       uBase: { value: new Color('#8a7358') },
       uShade: { value: new Color('#6e5844') },
@@ -1286,11 +1155,14 @@ function Ground() {
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec3 vNormal;
+      #include <fog_pars_vertex>
       void main() {
         vec4 world = modelMatrix * vec4(position, 1.0);
         vWorldPos = world.xyz;
         vNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * world;
+        vec4 mvPosition = viewMatrix * world;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
@@ -1300,6 +1172,7 @@ function Ground() {
       uniform vec3 uSunDir;
       varying vec3 vWorldPos;
       varying vec3 vNormal;
+      #include <fog_pars_fragment>
 
       ${CLOUD_SHADOW_GLSL}
 
@@ -1345,6 +1218,7 @@ function Ground() {
         float light = 0.42 + key * 0.68 + fill * 0.2;
         col *= light * thinLensCloudShadow(vWorldPos.xz, uCloudTime);
         gl_FragColor = vec4(col, 1.0);
+        #include <fog_fragment>
       }
     `,
   }));
@@ -1454,7 +1328,7 @@ function grassHash(i: number): number {
 function createGrassBladeGeometry(
   height = GRASS_BLADE_HEIGHT,
   baseWidth = GRASS_BLADE_BASE_WIDTH,
-  segments = 7,
+  segments = 5,
 ): BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -1552,6 +1426,7 @@ function GrassBlades({
       side: DoubleSide,
       transparent: false,
       depthWrite: true,
+      fog: true,
       polygonOffset: true,
       polygonOffsetFactor: -0.35,
       polygonOffsetUnits: -1,
@@ -1599,6 +1474,8 @@ function GrassBlades({
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
       varying vec3 vTint;
+
+      #include <fog_pars_vertex>
 
       ${THIN_LENS_GRASS_TEXTURE_GLSL}
 
@@ -1663,10 +1540,24 @@ function GrassBlades({
           alive = 0.0;
         }
 
-        float terrainY = grassTerrainOffsetY(worldXZ);
+        vec4 heightSample = grassHeightBilinear(worldXZ);
+        float terrainY = heightSample.r;
         float alpine = smoothstep(110.0, 230.0, terrainY);
         if (aBladeSeed.x > mix(1.02, 0.1, alpine)) {
           alive = 0.0;
+        }
+
+        if (alive < 0.5) {
+          vPatchFade = 0.0;
+          vH = 0.0;
+          vBladeShade = 1.0;
+          vDepthLayer = 0.0;
+          vWidth = 0.0;
+          vWorldNormal = vec3(0.0, 1.0, 0.0);
+          vWorldPos = vec3(0.0);
+          vTint = vec3(0.0);
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
         }
 
         float colorField = grassBladeVariety(worldXZ);
@@ -1720,7 +1611,7 @@ function GrassBlades({
         p.z += curveSign * bendT * bendT * bend * 0.4;
         p.y -= bendT * bendT * bend * 0.14;
 
-        vec3 surfN = grassTerrainNormal(worldXZ);
+        vec3 surfN = normalize(vec3(heightSample.g, 1.0, heightSample.b));
         vec3 up = normalize(mix(vec3(0.0, 1.0, 0.0), surfN, 0.94));
         float yaw = (h0 * 0.37 + h1 * 0.63) * 6.2831853;
         vec3 east = vec3(1.0, 0.0, 0.0);
@@ -1771,11 +1662,9 @@ function GrassBlades({
         vWorldPos = world;
         vWorldNormal = normalize(basis * normal);
 
-        if (alive < 0.5) {
-          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        } else {
-          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
-        }
+        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }
     `,
       fragmentShader: /* glsl */ `
@@ -1790,6 +1679,8 @@ function GrassBlades({
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
       varying vec3 vTint;
+
+      #include <fog_pars_fragment>
 
       ${CLOUD_SHADOW_GLSL}
 
@@ -1821,6 +1712,7 @@ function GrassBlades({
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }
     `,
     });
@@ -1834,7 +1726,7 @@ function GrassBlades({
      * blades sit next to the Lambert meadow in both canvases.
      */
     const exposureSoft = 0.78 + 0.18 * Math.max(0.5, Math.min(1.35, exposure));
-    const viewBias = bench ? 1.02 : 0.94;
+    const viewBias = bench ? 1.02 : 1.08;
     material.uniforms.uGain!.value = exposureSoft * viewBias;
   }, [bench, exposure, material]);
 
@@ -1998,6 +1890,8 @@ function SunLight({
 }) {
   const lightRef = useRef<DirectionalLight>(null);
   const viewCamera = useThree((state) => state.camera);
+  const gl = useThree((state) => state.gl);
+  const lastShadowKey = useRef('');
   const flSpan = FOCAL_LENGTH_LIMITS.max - FOCAL_LENGTH_LIMITS.min;
   const flT = flSpan > 1e-3
     ? clamp((focalLength - FOCAL_LENGTH_LIMITS.min) / flSpan, 0, 1)
@@ -2009,7 +1903,7 @@ function SunLight({
    * contact off the stump.
    */
   const liveExtent = clamp(1180 - flT * 460, 680, 1180);
-  const mapSize = 4096;
+  const mapSize = 2048;
   const shadowRadius = bench ? 0.7 : 1.15;
   const shadowStrength = bench ? 0.62 : 0.84;
   /** Along-light slop before the contact shadow starts. ~2.5 cm. */
@@ -2053,6 +1947,11 @@ function SunLight({
     light.shadow.bias = -contactSlop / span;
     light.shadow.normalBias = 0.05;
     light.shadow.radius = shadowRadius;
+    const shadowKey = `${focusX.toFixed(2)}:${aimZ.toFixed(2)}:${shadowExtent.toFixed(2)}:${intensity.toFixed(3)}`;
+    if (shadowKey !== lastShadowKey.current) {
+      lastShadowKey.current = shadowKey;
+      gl.shadowMap.needsUpdate = true;
+    }
   });
 
   return (
@@ -2074,38 +1973,9 @@ function SunLight({
   );
 }
 
-/**
- * Sky dome — StillTravelling-style 3D fBm clouds (tdSXzD) + simple blue gradient.
- */
-function SkyDome({ exposure }: { exposure: number }) {
-  const exposureClamped = Math.max(0.92, Math.min(1.45, exposure));
-
-  const shaderMaterial = useStableShaderMaterial(() => new ShaderMaterial({
-    fog: false,
-    side: BackSide,
-    depthWrite: true,
-    depthTest: true,
-    uniforms: {
-      uExposure: { value: 1 },
-      uTime: cloudShadowTimeUniform,
-      uSunDir: sunDirectionUniform,
-      uCloudSeed: cloudLayoutSeedUniform,
-      uCameraPos: { value: new Vector3() },
-      uGroundY: { value: GROUND_Y },
-    },
-    vertexShader: /* glsl */ `
-      varying float vElev;
-      varying vec3 vWorldPos;
-      void main() {
-        vec3 n = normalize(position);
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vWorldPos = worldPos.xyz;
-        vElev = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position.z = gl_Position.w - 1e-4;
-      }
-    `,
-    fragmentShader: /* glsl */ `
+function skyDomeFragmentShader(bench: boolean): string {
+  const fragOutput = bench ? SHADER_SRGB_FRAG_OUTPUT : SHADER_SENSOR_LINEAR_FRAG_OUTPUT;
+  return /* glsl */ `
       precision highp float;
       uniform float uExposure;
       uniform float uTime;
@@ -2129,20 +1999,57 @@ function SkyDome({ exposure }: { exposure: number }) {
         col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, mix(0.82, 1.0, lowSky));
 
         float mu = max(dot(d, sun), 0.0);
-        vec3 sunCol = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.96, 0.86), day);
-        float disk = smoothstep(0.99915, 0.99972, mu);
-        float glow = pow(mu, 42.0);
-        float mie = pow(mu, 6.0);
-        col += sunCol * (disk * 2.4 + glow * 0.62);
+        vec3 sunWarm = mix(vec3(1.0, 0.78, 0.48), vec3(1.0, 0.98, 0.94), day);
+        float diskW = max(fwidth(mu) * 6.0, 0.00018);
+        float disk = smoothstep(0.99952 - diskW, 0.99952, mu);
+        float glow = pow(mu, 36.0);
+        float sunL = disk * 2.35 + glow * 0.55;
+        col += sunL * sunWarm;
+        float mie = pow(mu, 6.0) * (1.0 - disk);
         col += mix(vec3(1.0, 0.48, 0.22), vec3(0.62, 0.78, 1.0), day) * mie * 0.22 * lowSky;
 
         vec4 clouds = thinLensCloudSkyMarch(uCameraPos, d, sun, uTime);
         col = mix(col, clouds.rgb, clouds.a);
         col *= uExposure;
 
-${SHADER_SRGB_FRAG_OUTPUT}
+${fragOutput}
+      }
+    `;
+}
+
+/**
+ * Sky dome — StillTravelling-style 3D fBm clouds (tdSXzD) + simple blue gradient.
+ */
+function SkyDome({ exposure, bench }: { exposure: number; bench: boolean }) {
+  const exposureClamped = Math.max(0.74, Math.min(1.45, exposure));
+
+  const shaderMaterial = useStableShaderMaterial(() => new ShaderMaterial({
+    fog: false,
+    side: BackSide,
+    toneMapped: bench,
+    depthWrite: true,
+    depthTest: true,
+    uniforms: {
+      uExposure: { value: 1 },
+      uTime: cloudShadowTimeUniform,
+      uSunDir: sunDirectionUniform,
+      uCloudSeed: cloudLayoutSeedUniform,
+      uCameraPos: { value: new Vector3() },
+      uGroundY: { value: GROUND_Y },
+    },
+    vertexShader: /* glsl */ `
+      varying float vElev;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 n = normalize(position);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vElev = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position.z = gl_Position.w - 1e-4;
       }
     `,
+    fragmentShader: skyDomeFragmentShader(bench),
   }));
 
   const geometry = useMemo(
@@ -2172,6 +2079,19 @@ ${SHADER_SRGB_FRAG_OUTPUT}
       userData={{ skipFocusPick: true }}
     />
   );
+}
+
+function ShadowTreeSync({
+  trees,
+}: {
+  trees: readonly ThinLensTreeView[];
+}) {
+  const gl = useThree((state) => state.gl);
+  const key = trees.map((tree) => `${tree.id}:${tree.worldX}:${tree.lateralZ}`).join('|');
+  useLayoutEffect(() => {
+    gl.shadowMap.needsUpdate = true;
+  }, [gl, key]);
+  return null;
 }
 
 /** Advances the shared cloud clock for sky + shadows. */
@@ -2209,6 +2129,7 @@ export default function ThinLensWorld({
       <CloudShadowClock />
       <SkyFillLights
         exposure={lightIntensity}
+        fillScale={isBench ? 1 : 1.4}
       />
       <SunLight
         intensity={sunKey}
@@ -2217,7 +2138,11 @@ export default function ThinLensWorld({
         bench={isBench}
         focalLength={focalLength}
       />
+      <ShadowTreeSync
+        trees={trees}
+      />
       <SkyDome
+        bench={isBench}
         exposure={lightIntensity}
       />
       <Ground />
@@ -2227,9 +2152,7 @@ export default function ThinLensWorld({
         cameraView={camera}
       />
       <ForestTrees
-        cameraView={camera}
         interactiveTrees={trees}
-        bench={isBench}
       />
       {trees.map((tree) => (
         <Suspense

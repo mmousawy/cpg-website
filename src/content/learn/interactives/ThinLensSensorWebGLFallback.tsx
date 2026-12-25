@@ -20,6 +20,10 @@ import {
 } from 'three';
 
 import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
+import {
+  FOG_SKY_MASK_END,
+  FOG_SKY_MASK_START,
+} from './thinLensAtmosphericFogEffect';
 import { ThinLensAmbientOcclusion } from './ThinLensAmbientOcclusion';
 import ThinLensWorld from './ThinLensWorld';
 import { THIN_LENS_GL_PROPS } from './ThinLensWebGLSupport';
@@ -42,7 +46,7 @@ import {
   type ThinLensTreeView,
 } from './thinLensSceneShared';
 
-const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV2Rclick';
+const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV3SkySharp';
 const BOKEH_BASE_SAMPLES = 128;
 const BOKEH_FILL_SAMPLES = 32;
 const BOKEH_IRIS_BLADES = 6;
@@ -296,6 +300,8 @@ float soft=max(cocSoftMm,1.0e-4);
 float raw=cocMm/(cocMm+soft);
 /** Soft ceiling only (usually 1.0) — do not flatten far-field growth. */
 float magnitude=min(raw,max(cocMagnitudeCap,0.05));
+float skyMask=smoothstep(${FOG_SKY_MASK_START}.0,${FOG_SKY_MASK_END}.0,length(viewPosition));
+magnitude*=(1.0-skyMask);
 float signedDistance=s-sf;
 gl_FragColor.rg=magnitude*vec2(step(signedDistance,0.0),step(0.0,signedDistance));
 }`;

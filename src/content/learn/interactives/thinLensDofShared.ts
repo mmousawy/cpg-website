@@ -150,8 +150,8 @@ export function sensorExposureGrade(brightness: number): {
   if (brightness <= 0) {
     return { brightnessOffset: -0.85, contrast: -0.2 };
   }
-  const brightnessOffset = -0.06 + (brightness - 1) * 0.065;
-  const contrast = 0.04 + Math.max(0, brightness - 1) * 0.22;
+  const brightnessOffset = -0.06 + (brightness - 1) * 0.2;
+  const contrast = 0.04 + Math.max(0, brightness - 1) * 0.1;
   return { brightnessOffset, contrast };
 }
 

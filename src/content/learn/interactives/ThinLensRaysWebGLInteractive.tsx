@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic';
 import {
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -62,6 +63,7 @@ import { terrainOffsetY } from './thinLensTerrain';
 import { buildFieldCameraColliders } from './fieldCameraCollision';
 import { useAnimatedFocusMeters } from './useAnimatedFocusMeters';
 import { useAnimatedFocalLength } from './useAnimatedFocalLength';
+import { preloadFieldCameraAssets } from './thinLensFieldCameraAssets';
 
 const ThinLensDualCanvas = dynamic(
   () => import('./ThinLensDualCanvas'),
@@ -77,6 +79,10 @@ const ThinLensDualCanvas = dynamic(
 
 export default function ThinLensRaysWebGLInteractive() {
   const summaryId = useId();
+
+  useEffect(() => {
+    void preloadFieldCameraAssets();
+  }, []);
 
   const [viewMode, setViewMode] = useState<FieldCameraViewMode>('first');
   const [apertureIndex, setApertureIndex] = useState(4);

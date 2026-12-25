@@ -4,8 +4,8 @@ export const LEARN_ISO_NOISE_MAX = 6400;
 /** Peak grain at ISO 6400 — strong enough to read on the demo preview. */
 export const LEARN_ISO_NOISE_MAX_OPACITY = 1;
 
-/** Subtle at ISO 100, but not zero. */
-export const LEARN_ISO_NOISE_FLOOR_OPACITY = 0.045;
+/** Base ISO is clean — grain starts above ISO 100. */
+export const LEARN_ISO_NOISE_FLOOR_OPACITY = 0;
 
 /** `background-size` for noise tiles — larger px = coarser speckles. */
 export const LEARN_ISO_NOISE_TILE_PX_AT_BASE = 360;

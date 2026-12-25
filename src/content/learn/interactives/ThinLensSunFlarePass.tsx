@@ -1,8 +1,12 @@
 'use client';
 
+import { createEffectComponent, LensFlareEffect } from '@react-three/postprocessing';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
+import { BlendFunction } from 'postprocessing';
 import {
+  Color,
+  InstancedMesh,
   Mesh,
   PerspectiveCamera,
   Raycaster,
@@ -16,6 +20,39 @@ import { sunDirectionUniform } from './thinLensCloudShadows';
 import { GROUND_Y } from './thinLensSceneShared';
 import { thinLensProceduralLensFlareState } from './thinLensSunFlareEffect';
 import { terrainOffsetY } from './thinLensTerrain';
+
+const LENS_FLARE_LUMA_GHOSTS =
+  'float tlGhosts = ((f1+f2+f4+f5+f6)+(f1+f22+f42+f52+f62)+(f1+f23+f43+f53+f63))/3.0; c += vec3(tlGhosts);';
+
+function patchLensFlareShader(source: string): string {
+  const patched = source.replace(
+    /c\.r\s*\+=\s*f1\+f2\+f4\+f5\+f6;\s*c\.g\s*\+=\s*f1\+f22\+f42\+f52\+f62;\s*c\.b\s*\+=\s*f1\+f23\+f43\+f53\+f63;/,
+    LENS_FLARE_LUMA_GHOSTS,
+  );
+  if (patched === source || patched.includes('c.r+=f1+f2+f4+f5+f6')) {
+    throw new Error('LensFlare shader chroma ghosts were not patched');
+  }
+  return patched;
+}
+
+/**
+ * Stock pmndrs LensFlare, with the RGB-split iris ghosts collapsed to luma.
+ * Those offsets otherwise draw a cyan/magenta/yellow rim on the sun disk.
+ */
+class ThinLensStdLensFlareEffect extends LensFlareEffect {
+  constructor(options: ConstructorParameters<typeof LensFlareEffect>[0] = {}) {
+    super(options);
+    this.setFragmentShader(patchLensFlareShader(this.getFragmentShader()));
+  }
+}
+
+const ThinLensComposerLensFlareEffect = createEffectComponent(ThinLensStdLensFlareEffect);
+
+/**
+ * Display-referred gain after ACES. Stock Color(20,20,20) is scaled by 20/256
+ * in the shader. Near-neutral gain with a touch of warmth.
+ */
+const LENS_FLARE_COLOR_GAIN = new Color(20, 19, 16);
 
 const _sunDir = new Vector3();
 const _sunPoint = new Vector3();
@@ -51,7 +88,10 @@ const _candidates: { occluder: SunOccluder; entry: number }[] = [];
 type IntersectionHit = { distance: number };
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(edge1 - edge0, 1e-6)));
+  const denom = edge1 - edge0;
+  const t = Math.abs(denom) < 1e-6
+    ? 0
+    : Math.max(0, Math.min(1, (x - edge0) / denom));
   return t * t * (3 - 2 * t);
 }
 
@@ -86,6 +126,18 @@ function collectSunOccluders(scene: { traverse: (cb: (o: Object3D) => void) => v
     if (mesh.userData?.sunOcclusionTerrain) return;
     const geometry = mesh.geometry;
     if (!geometry) return;
+    const instanced = mesh as InstancedMesh;
+    if (instanced.isInstancedMesh) {
+      if (!instanced.boundingSphere) instanced.computeBoundingSphere();
+      const sphere = instanced.boundingSphere;
+      if (!sphere || sphere.radius <= 0) return;
+      occluders.push({
+        mesh,
+        localCenter: sphere.center.clone(),
+        localRadius: sphere.radius,
+      });
+      return;
+    }
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     const sphere = geometry.boundingSphere;
     if (!sphere || sphere.radius <= 0) return;
@@ -212,7 +264,6 @@ export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps)
     flareState.screenRes.set(size.width, size.height);
 
     const open = apertureOpenFactor(fNumber);
-    flareState.flareGeomScale = 0.72 + open * 0.48;
     flareState.flareApertureGain = 0.5 + open * 0.5;
 
     const now = state.clock.elapsedTime;
@@ -236,10 +287,7 @@ export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps)
         _sunPoint.copy(camera.position).addScaledVector(_sunDir, 500_000);
         _projected.copy(_sunPoint).project(camera);
 
-        flareState.lensPosition.set(
-          _projected.x * 0.5 + 0.5,
-          _projected.y * 0.5 + 0.5,
-        );
+        flareState.lensNdc.set(_projected.x, _projected.y);
 
         cachedOcclusionRef.current = sunOcclusionFactor(
           camera,
@@ -277,4 +325,62 @@ export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps)
   }, 1);
 
   return null;
+}
+
+/**
+ * pmndrs LensFlare for the sensor composer. The stock `<LensFlare />` wrapper
+ * raycasts the sky dome and treats it as a blocker, so this drives NDC position
+ * and occlusion from {@link ThinLensLensFlareDrive} instead.
+ *
+ * The library shader already outputs `flare + input`. Keep `NORMAL` blend so
+ * the scene is not added twice. Library `opacity` 0 is fully visible.
+ * This pass runs after ACES so the ghosts stay visible on the mapped image.
+ */
+export function ThinLensComposerLensFlare() {
+  const effectRef = useRef<ThinLensStdLensFlareEffect>(null);
+  const { size } = useThree();
+  const colorGain = useMemo(() => LENS_FLARE_COLOR_GAIN.clone(), []);
+  /**
+   * R3F reconstructs the effect whenever `args` identity changes. Looking
+   * around re-renders the sensor canvas, so a fresh array would dispose and
+   * recompile the flare shader every mouse move.
+   */
+  const args = useMemo(
+    () => [{
+      animated: false,
+      secondaryGhosts: false,
+      aditionalStreaks: false,
+      starBurst: false,
+      // flareSpeed > 0 tints the starburst with a rainbow spectrum.
+      flareSpeed: 0,
+      starPoints: 6,
+      flareSize: 0.009,
+      glareSize: 0.15,
+      haloScale: 0.38,
+      ghostScale: 0.42,
+      colorGain,
+    }] as [ConstructorParameters<typeof ThinLensStdLensFlareEffect>[0]],
+    [colorGain],
+  );
+
+  useFrame(() => {
+    const effect = effectRef.current;
+    if (!effect) return;
+
+    const flare = thinLensProceduralLensFlareState;
+    effect.lensPosition.set(flare.lensNdc.x, flare.lensNdc.y, 0);
+    effect.screenRes.set(size.width, size.height);
+
+    const visibility = flare.flareStrength * flare.flareSunOcclusion * flare.flareApertureGain;
+    effect.opacity = 1 - Math.min(1, Math.max(0, visibility));
+    effect.enabled = visibility > 0.001;
+  }, 1);
+
+  return (
+    <ThinLensComposerLensFlareEffect
+      ref={effectRef}
+      blendFunction={BlendFunction.NORMAL}
+      args={args}
+    />
+  );
 }

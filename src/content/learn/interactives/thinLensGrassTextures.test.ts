@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { grassHeightDeltasFromGrid } from './thinLensGrassTextures';
+import { grassHeightDeltasFromGrid } from './thinLensGrassBake';
 import { terrainOffsetY } from './thinLensTerrain';
 
 describe('grass height slopes', () => {

@@ -10,10 +10,15 @@ import {
   DepthOfField,
   EffectComposer,
   SMAA,
+  ToneMapping,
 } from '@react-three/postprocessing';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ShaderMaterial } from 'three';
-import { BlendFunction, type DepthOfFieldEffect } from 'postprocessing';
+import {
+  BlendFunction,
+  ToneMappingMode,
+  type DepthOfFieldEffect,
+} from 'postprocessing';
 import {
   ACESFilmicToneMapping,
   PCFShadowMap,
@@ -26,8 +31,16 @@ import {
 
 import FieldCameraShutterFlashController from './FieldCameraShutterFlashController';
 import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
+import {
+  FOG_SKY_MASK_END,
+  FOG_SKY_MASK_START,
+} from './thinLensAtmosphericFogEffect';
+import {
+  ThinLensIsoNoise,
+  type ThinLensIsoNoiseEffect,
+} from './thinLensIsoNoiseEffect';
 import { ThinLensShutterDim } from './thinLensShutterDimEffect';
-import { ThinLensLensFlareDrive } from './ThinLensSunFlarePass';
+import { ThinLensComposerLensFlare, ThinLensLensFlareDrive } from './ThinLensSunFlarePass';
 import ThinLensWorld from './ThinLensWorld';
 import { THIN_LENS_GL_PROPS } from './ThinLensWebGLSupport';
 import {
@@ -63,7 +76,7 @@ const _aimQuat = new Quaternion();
 const _negX = new Vector3(-1, 0, 0);
 
 /** Must stay in sync with postprocessing `length(viewPosition)` + `focusDistance`. */
-const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV2Rclick';
+const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV3SkySharp';
 /** Iris taps per bokeh pass (playground runs bench + sensor — keep GPU headroom). */
 const BOKEH_BASE_SAMPLES = 48;
 const BOKEH_FILL_SAMPLES = 32;
@@ -451,6 +464,8 @@ float rampEnd=deadband+${DOF_FOCUS_PLANE_RAMP_M};
 float ramp=smoothstep(deadband,rampEnd,axisM);
 ramp=ramp*ramp*(3.0-2.0*ramp);
 magnitude*=ramp;
+float skyMask=smoothstep(${FOG_SKY_MASK_START}.0,${FOG_SKY_MASK_END}.0,length(viewPosition));
+magnitude*=(1.0-skyMask);
 float nearSide=signedDistance<0.0?1.0:0.0;
 float farSide=signedDistance>0.0?1.0:0.0;
 gl_FragColor.rg=magnitude*vec2(nearSide,farSide);
@@ -492,19 +507,24 @@ function SensorCameraRig({
   return null;
 }
 
-function SensorEffects({
+const SensorEffects = memo(function SensorEffects({
   focusDistance,
   focalLength,
   fNumber,
   brightness,
+  isoNoiseOpacity,
+  isoNoiseChroma,
 }: {
   focusDistance: number | null;
   focalLength: number;
   fNumber: number;
   brightness: number;
+  isoNoiseOpacity: number;
+  isoNoiseChroma: number;
 }) {
-  const { size, invalidate } = useThree();
+  const { size, gl, invalidate } = useThree();
   const dofRef = useRef<DepthOfFieldEffect>(null);
+  const isoNoiseRef = useRef<ThinLensIsoNoiseEffect>(null);
 
   const worldFocusDistance = resolveSensorFocusSceneDistance(focusDistance);
   const focusSceneRef = useRef(worldFocusDistance);
@@ -522,6 +542,13 @@ function SensorEffects({
   }
 
   useFrame(() => {
+    const noise = isoNoiseRef.current;
+    if (noise) {
+      noise.grainOpacity = isoNoiseOpacity;
+      noise.grainChroma = isoNoiseChroma;
+      noise.setResolution(gl.domElement.width, gl.domElement.height);
+    }
+
     const effect = dofRef.current;
     if (!effect) return;
     upgradeDofBokehQuality(effect, fNumber);
@@ -562,24 +589,35 @@ function SensorEffects({
         <ThinLensAtmosphericFogPass
           bench={false}
         />
-        <SMAA />
         <DepthOfField
           ref={dofRef}
           blendFunction={BlendFunction.SRC}
           focusDistance={worldFocusDistance}
           focusRange={0}
           bokehScale={SENSOR_BOKEH_CAP_PX}
-          resolutionScale={1}
+          resolutionScale={0.75}
         />
         <BrightnessContrast
           brightness={brightnessOffset}
           contrast={contrast}
         />
         <ThinLensShutterDim />
+        {/* Composer disables renderer ACES; restore it after the linear stack. */}
+        <ToneMapping
+          mode={ToneMappingMode.ACES_FILMIC}
+        />
+        {/* SMAA on display-referred data — on HDR it colored the sun disk edge. */}
+        <SMAA />
+        {/* Display-referred add so ghosts survive ACES highlight compression. */}
+        <ThinLensComposerLensFlare />
+        {/* After ACES so grain is colored pixels on the viewed image, not HDR linear. */}
+        <ThinLensIsoNoise
+          ref={isoNoiseRef}
+        />
       </EffectComposer>
     </>
   );
-}
+});
 
 export type ThinLensSensorCanvasProps = {
   trees: readonly ThinLensTreeView[];
@@ -596,6 +634,10 @@ export type ThinLensSensorCanvasProps = {
   onAutoFocusMeters?: (meters: number | null) => void;
   /** Left-click shutter — increment to flash dim briefly. */
   shutterSignal?: number;
+  /** ISO grain opacity for the live-view Noise pass. */
+  isoNoiseOpacity?: number;
+  /** RGB chroma mix for live-view grain (0 = luma only). */
+  isoNoiseChroma?: number;
 };
 
 const _focusNdc = new Vector2();
@@ -741,11 +783,13 @@ function SensorFocusPicker({
  * Draw the meadow once before mounting DoF, SSAO, and SMAA.
  * Those shaders compile on first use and used to hold the viewfinder blank.
  */
-function DeferredSensorEffects(props: {
+const DeferredSensorEffects = memo(function DeferredSensorEffects(props: {
   focusDistance: number | null;
   focalLength: number;
   fNumber: number;
   brightness: number;
+  isoNoiseOpacity: number;
+  isoNoiseChroma: number;
 }) {
   const [ready, setReady] = useState(false);
   const armed = useRef(false);
@@ -758,7 +802,7 @@ function DeferredSensorEffects(props: {
   return <SensorEffects
     {...props}
   />;
-}
+});
 
 function SensorScene({
   trees,
@@ -769,6 +813,8 @@ function SensorScene({
   exposureBrightness,
   onAutoFocusMeters,
   shutterSignal = 0,
+  isoNoiseOpacity = 0.08,
+  isoNoiseChroma = 0.9,
 }: ThinLensSensorCanvasProps) {
   const postExposure = exposureBrightness ?? apertureBrightnessMultiplier(fNumber);
   const sceneLightScale = fieldCameraSceneLightScale(postExposure);
@@ -809,6 +855,8 @@ function SensorScene({
         focalLength={focalLength}
         fNumber={fNumber}
         brightness={postExposure}
+        isoNoiseOpacity={isoNoiseOpacity}
+        isoNoiseChroma={isoNoiseChroma}
       />
     </>
   );
@@ -820,16 +868,20 @@ export default function ThinLensSensorCanvas(props: ThinLensSensorCanvasProps) {
     <Canvas
       className={className}
       shadows
-      dpr={[1, 1.5]}
+      dpr={[1, 1.25]}
       gl={THIN_LENS_GL_PROPS}
       camera={{ fov: 40, near: 2, far: SENSOR_CLIP_FAR, position: [0, 0, 5] }}
       style={{ width: '100%', height: '100%', pointerEvents }}
       onCreated={({ gl }) => {
         gl.setClearColor('#51697c', 1);
         gl.toneMapping = ACESFilmicToneMapping;
-        gl.toneMappingExposure = 0.9;
+        // ACES sits in the composer; 1.0 crushed the meadow that used to
+        // reach the canvas as untonemapped linear + sRGB encode.
+        gl.toneMappingExposure = 2.05;
         gl.shadowMap.enabled = true;
         gl.shadowMap.type = PCFShadowMap;
+        gl.shadowMap.autoUpdate = false;
+        gl.shadowMap.needsUpdate = true;
       }}
     >
       <SensorScene
