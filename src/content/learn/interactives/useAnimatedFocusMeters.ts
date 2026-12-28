@@ -28,9 +28,14 @@ export function useAnimatedFocusMeters(
   const [focusMeters, setFocusMetersState] = useState<number | null>(() => (
     metersFromFocusSliderT(initialT, minMRef.current)
   ));
+  const [focusSettled, setFocusSettled] = useState(true);
 
   const setFocusMeters = useCallback((meters: number | null) => {
-    targetTRef.current = focusSliderTFromMeters(meters, minMRef.current);
+    const nextTarget = focusSliderTFromMeters(meters, minMRef.current);
+    if (Math.abs(nextTarget - displayTRef.current) > SETTLE_T) {
+      setFocusSettled(false);
+    }
+    targetTRef.current = nextTarget;
   }, []);
 
   useEffect(() => {
@@ -69,8 +74,10 @@ export function useAnimatedFocusMeters(
             metersFromFocusSliderT(target, minMRef.current),
           );
         }
+        setFocusSettled(true);
         return;
       }
+      setFocusSettled(false);
       const next = current + delta * (1 - Math.exp(-FOCUS_EASING * dt));
       displayTRef.current = next;
       setFocusMetersState(metersFromFocusSliderT(next, minMRef.current));
@@ -82,6 +89,7 @@ export function useAnimatedFocusMeters(
 
   return {
     focusMeters,
+    focusSettled,
     setFocusMeters,
   };
 }

@@ -12,10 +12,11 @@ import {
   SMAA,
   ToneMapping,
 } from '@react-three/postprocessing';
-import { memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useRef, useState } from 'react';
 import type { ShaderMaterial } from 'three';
 import {
   BlendFunction,
+  KernelSize,
   ToneMappingMode,
   type DepthOfFieldEffect,
 } from 'postprocessing';
@@ -32,10 +33,6 @@ import {
 import FieldCameraShutterFlashController from './FieldCameraShutterFlashController';
 import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
 import {
-  FOG_SKY_MASK_END,
-  FOG_SKY_MASK_START,
-} from './thinLensAtmosphericFogEffect';
-import {
   ThinLensIsoNoise,
   type ThinLensIsoNoiseEffect,
 } from './thinLensIsoNoiseEffect';
@@ -49,7 +46,9 @@ import {
 import { apertureBrightnessMultiplier } from './thinLensMath';
 import {
   DOF_COC_MAGNITUDE_CAP,
+  DOF_COVERAGE_FULL_PX,
   DOF_FOCUS_PLANE_DEADBAND_M,
+  DOF_FOCUS_PLANE_FAR_RAMP_M,
   DOF_FOCUS_PLANE_RAMP_M,
   DOF_SENSOR_HEIGHT_MM,
   DOF_SOFT_COC_MM,
@@ -57,6 +56,7 @@ import {
   SENSOR_CLIP_FAR,
   metersPerSceneUnit,
   sensorExposureGrade,
+  thinLensFarMaskStrength,
 } from './thinLensDofShared';
 import {
   FOCUS_SLIDER_FAR_METERS,
@@ -76,10 +76,12 @@ const _aimQuat = new Quaternion();
 const _negX = new Vector3(-1, 0, 0);
 
 /** Must stay in sync with postprocessing `length(viewPosition)` + `focusDistance`. */
-const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV3SkySharp';
-/** Iris taps per bokeh pass (playground runs bench + sensor — keep GPU headroom). */
-const BOKEH_BASE_SAMPLES = 48;
-const BOKEH_FILL_SAMPLES = 32;
+const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV6FarRamp';
+/** Far mix fades over {@link DOF_COVERAGE_FULL_PX} instead of saturating at 1 px. */
+const THIN_LENS_DOF_FAR_COVERAGE_MARKER = 'thinLensDofFarCoverageV1';
+/** Stock BokehMaterial tap counts (`kernel64` / `kernel16`). */
+const BOKEH_BASE_SAMPLES = 64;
+const BOKEH_FILL_SAMPLES = 16;
 const BOKEH_IRIS_BLADES = 6;
 const BOKEH_CIRCLE_F_NUMBER = 1.4;
 const BOKEH_HEX_F_NUMBER = 5.6;
@@ -141,22 +143,42 @@ function makeIrisBokehKernel(
 
 type DofBokehMaterial = {
   uniforms: Record<string, { value: unknown }>;
-  defines?: Record<string, unknown>;
-  fragmentShader: string;
-  needsUpdate: boolean;
-  cocBuffer: unknown;
 };
 
 type DofPasses = DepthOfFieldEffect & {
-  renderTargetCoC: { texture: unknown };
-  renderTargetCoCBlurred: { texture: unknown };
+  fragmentShader: string;
   bokehNearBasePass: { fullscreenMaterial: DofBokehMaterial };
   bokehFarBasePass: { fullscreenMaterial: DofBokehMaterial };
   bokehNearFillPass: { fullscreenMaterial: DofBokehMaterial };
   bokehFarFillPass: { fullscreenMaterial: DofBokehMaterial };
-  maskPass: { fullscreenMaterial: DofBokehMaterial };
-  setFragmentShader: (shader: string) => void;
+  maskPass: { fullscreenMaterial: { strength: number } };
+  setChanged?: () => void;
 };
+
+/**
+ * Stock far mix is `min(coc * scale, 1)`, which is fully covered at ~1 px.
+ * Near mix stays stock. MASK 1/2 keep far weight on the blurred mask alpha.
+ */
+const THIN_LENS_DOF_COMPOSITE = `#ifdef FRAMEBUFFER_PRECISION_HIGH
+uniform mediump sampler2D nearColorBuffer;uniform mediump sampler2D farColorBuffer;
+#else
+uniform lowp sampler2D nearColorBuffer;uniform lowp sampler2D farColorBuffer;
+#endif
+#if MASK_FUNCTION != 1 && MASK_FUNCTION != 2
+uniform lowp sampler2D farCoCBuffer;
+#endif
+uniform lowp sampler2D nearCoCBuffer;uniform float scale;void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
+// ${THIN_LENS_DOF_FAR_COVERAGE_MARKER}
+vec4 colorNear=texture2D(nearColorBuffer,uv);vec4 colorFar=texture2D(farColorBuffer,uv);
+float nearCoc=texture2D(nearCoCBuffer,uv).r;
+#if MASK_FUNCTION == 1 || MASK_FUNCTION == 2
+vec2 cocNearFar=vec2(min(nearCoc*scale,1.0),colorFar.a);
+#else
+float farCoc=texture2D(farCoCBuffer,uv).g;
+float farCoverage=smoothstep(0.0,${DOF_COVERAGE_FULL_PX.toFixed(1)},farCoc*scale);
+vec2 cocNearFar=vec2(min(nearCoc*scale,1.0),farCoverage);colorFar.a*=cocNearFar.y;
+#endif
+vec4 result=inputColor*(1.0-cocNearFar.y)+colorFar;result=mix(result,colorNear,cocNearFar.x);outputColor=result;}`;
 
 function applyIrisKernels(effect: DepthOfFieldEffect, morph: number) {
   const dof = effect as DofPasses;
@@ -169,147 +191,6 @@ function applyIrisKernels(effect: DepthOfFieldEffect, morph: number) {
     pass.fullscreenMaterial.uniforms.kernel16.value = kernelFill;
   }
   dofBokehIrisMorph.set(effect, morph);
-}
-
-const THIN_LENS_DOF_MARKER = 'thinLensDofVoxagonV43';
-const THIN_LENS_BOKEH_MARKER = 'thinLensNearVoxagonV43';
-const THIN_LENS_NEAR_FILL_MARKER = 'thinLensNearFillCopyV43';
-const THIN_LENS_FAR_FILL_MARKER = 'thinLensFarFillCopyV43';
-const NEAR_BASE_LOOPS = BOKEH_BASE_SAMPLES / 2;
-
-/**
- * Near plate from Voxagon gather; mix from coverage alpha + local near CoC.
- * Alpha≈0 skips empty plates (no blue wash).
- */
-const THIN_LENS_DOF_COMPOSITE = `#ifdef FRAMEBUFFER_PRECISION_HIGH
-uniform mediump sampler2D nearColorBuffer;uniform mediump sampler2D farColorBuffer;
-#else
-uniform lowp sampler2D nearColorBuffer;uniform lowp sampler2D farColorBuffer;
-#endif
-uniform lowp sampler2D farCoCBuffer;void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
-// ${THIN_LENS_DOF_MARKER}
-vec4 nearSample=texture2D(nearColorBuffer,uv);vec3 colorFar=texture2D(farColorBuffer,uv).rgb;
-vec2 cocRaw=texture2D(farCoCBuffer,uv).rg;
-float farMix=smoothstep(0.018,0.38,cocRaw.g);
-float nearLocal=smoothstep(0.006,0.24,cocRaw.r);
-nearLocal=nearLocal*nearLocal*(3.0-2.0*nearLocal);
-float nearMix=max(nearLocal,nearSample.a);
-nearMix*=step(0.004,nearSample.a);
-vec3 color=mix(inputColor.rgb,colorFar,farMix);
-color=mix(color,nearSample.rgb,nearMix);
-outputColor=vec4(color,1.0);}`;
-
-const STOCK_BOKEH_FRAGMENT = `#ifdef FRAMEBUFFER_PRECISION_HIGH
-uniform mediump sampler2D inputBuffer;
-#else
-uniform lowp sampler2D inputBuffer;
-#endif
-#if PASS == 1
-uniform vec4 kernel64[32];
-#else
-uniform vec4 kernel16[8];
-#endif
-uniform lowp sampler2D cocBuffer;uniform vec2 texelSize;uniform float scale;varying vec2 vUv;void main(){
-#ifdef FOREGROUND
-vec2 cocNearFar=texture2D(cocBuffer,vUv).rg*scale;float coc=cocNearFar.x;
-#else
-float coc=texture2D(cocBuffer,vUv).g*scale;
-#endif
-if(coc==0.0){gl_FragColor=texture2D(inputBuffer,vUv);}else{
-#ifdef FOREGROUND
-vec2 step=texelSize*max(cocNearFar.x,cocNearFar.y);
-#else
-vec2 step=texelSize*coc;
-#endif
-#if PASS == 1
-vec4 acc=vec4(0.0);for(int i=0;i<32;++i){vec4 kernel=kernel64[i];vec2 uv=step*kernel.xy+vUv;acc+=texture2D(inputBuffer,uv);uv=step*kernel.zw+vUv;acc+=texture2D(inputBuffer,uv);}gl_FragColor=acc/64.0;
-#else
-vec4 maxValue=texture2D(inputBuffer,vUv);for(int i=0;i<8;++i){vec4 kernel=kernel16[i];vec2 uv=step*kernel.xy+vUv;maxValue=max(texture2D(inputBuffer,uv),maxValue);uv=step*kernel.zw+vUv;maxValue=max(texture2D(inputBuffer,uv),maxValue);}gl_FragColor=maxValue;
-#endif
-}}`;
-
-const CLAMP_UV = 'uv=clamp(uv,vec2(0.001),vec2(0.999));';
-
-function bokehSampleWeightAssign(
-  cocChannel: 'r' | 'g',
-  weightFloor = 0.04,
-): string {
-  const read = `sCoC=texture2D(cocBuffer,uv).${cocChannel}*scale;`;
-  return `${read}w=smoothstep(coc-2.0,coc+0.75,sCoC);w=max(w,${weightFloor});`;
-}
-
-/** Fill = RGBA copy (no plate-wide blur — that reads as fog). */
-const BOKEH_FILL_COPY_FRAGMENT = (marker: string) =>
-  `// ${marker}
-varying vec2 vUv;uniform sampler2D inputBuffer;void main(){gl_FragColor=texture2D(inputBuffer,vUv);}`;
-
-/**
- * Voxagon running-average on iris taps (raw CoC cover).
- */
-const NEAR_VOXAGON_GATHER = `color=sharpColor.rgb;tot=1.0;hits=0.0;
-for(int i=0;i<${NEAR_BASE_LOOPS};++i){kernel=kernel64[i];
-uv=clamp(vUv+texelSize*scale*kernel.xy,vec2(0.001),vec2(0.999));sCoC=texture2D(cocBuffer,uv).r*scale;distPx=scale*length(kernel.xy);
-m=smoothstep(distPx-0.5,distPx+0.5,sCoC);color+=mix(color/max(tot,1.0e-3),texture2D(inputBuffer,uv).rgb,m);tot+=1.0;hits+=step(0.2,m)*m;
-uv=clamp(vUv+texelSize*scale*kernel.zw,vec2(0.001),vec2(0.999));sCoC=texture2D(cocBuffer,uv).r*scale;distPx=scale*length(kernel.zw);
-m=smoothstep(distPx-0.5,distPx+0.5,sCoC);color+=mix(color/max(tot,1.0e-3),texture2D(inputBuffer,uv).rgb,m);tot+=1.0;hits+=step(0.2,m)*m;}
-gl_FragColor=vec4(color/max(tot,1.0e-3),clamp(hits*0.35+step(0.5,coc)*0.25,0.0,1.0));`;
-
-function buildBokehBaseShader(
-  cocChannel: 'r' | 'g',
-  foregroundGather = cocChannel === 'r',
-): string {
-  const weight = bokehSampleWeightAssign(cocChannel, 0.04);
-  const blendKnee = foregroundGather ? '0.12,0.95' : '0.12,2.5';
-  let fragment = STOCK_BOKEH_FRAGMENT;
-  if (foregroundGather) {
-    fragment = fragment.replace(
-      'vec2 step=texelSize*max(cocNearFar.x,cocNearFar.y);',
-      'vec2 step=texelSize*cocNearFar.x;',
-    );
-  }
-  const gatherReplaceFar = `vec4 acc=vec4(0.0);float wSum=0.0;float sCoC=0.0;float w=0.0;for(int i=0;i<${NEAR_BASE_LOOPS};++i){vec4 kernel=kernel64[i];vec2 uv=step*kernel.xy+vUv;${CLAMP_UV}vec4 s=texture2D(inputBuffer,uv);${weight}acc+=s*w;wSum+=w;uv=step*kernel.zw+vUv;${CLAMP_UV}s=texture2D(inputBuffer,uv);${weight}acc+=s*w;wSum+=w;}vec3 blurred=(acc/max(wSum,1.0e-3)).rgb;gl_FragColor=vec4(mix(sharpColor.rgb,blurred,blend),1.0);`;
-  const gatherReplace = foregroundGather
-    ? NEAR_VOXAGON_GATHER
-    : gatherReplaceFar;
-  const cocEntry = foregroundGather
-    ? 'vec4 sharpColor=texture2D(inputBuffer,vUv);vec3 color;float tot;float hits;vec2 uv;float sCoC;float distPx;float m;vec4 kernel;'
-    : `vec4 sharpColor=texture2D(inputBuffer,vUv);float blend=smoothstep(${blendKnee},coc);if(blend<1.0e-4){gl_FragColor=vec4(sharpColor.rgb,1.0);}else{`;
-  let built = fragment
-    .replace(
-      'void main(){',
-      `void main(){// ${THIN_LENS_BOKEH_MARKER}`,
-    )
-    .replace(
-      'if(coc==0.0){gl_FragColor=texture2D(inputBuffer,vUv);}else{',
-      cocEntry,
-    )
-    .replace(
-      'vec4 acc=vec4(0.0);for(int i=0;i<32;++i){vec4 kernel=kernel64[i];vec2 uv=step*kernel.xy+vUv;acc+=texture2D(inputBuffer,uv);uv=step*kernel.zw+vUv;acc+=texture2D(inputBuffer,uv);}gl_FragColor=acc/64.0;',
-      gatherReplace,
-    )
-    .replace(
-      'uniform vec4 kernel64[32];',
-      `uniform vec4 kernel64[${NEAR_BASE_LOOPS}];`,
-    );
-  if (foregroundGather) {
-    built = built.replace(
-      `#ifdef FOREGROUND
-vec2 step=texelSize*cocNearFar.x;
-#else
-vec2 step=texelSize*coc;
-#endif
-#if PASS == 1`,
-      '#if PASS == 1',
-    );
-    built = built.replace('#endif\n}}', '#endif\n}');
-  }
-  return built;
-}
-
-function bindCocTexture(mat: DofBokehMaterial, texture: unknown) {
-  mat.cocBuffer = texture;
-  const uniform = mat.uniforms.cocBuffer;
-  if (uniform) uniform.value = texture;
 }
 
 function resolveSensorFocusSceneDistance(focusDistance: number | null): number {
@@ -347,33 +228,6 @@ function ensureThinLensCocMaterial(
   }
 }
 
-function applyThinLensDofPatches(effect: DepthOfFieldEffect) {
-  const dof = effect as DofPasses;
-  const rawCoc = dof.renderTargetCoC.texture;
-  const nearBase = dof.bokehNearBasePass.fullscreenMaterial;
-  const farBase = dof.bokehFarBasePass.fullscreenMaterial;
-  const nearFill = dof.bokehNearFillPass.fullscreenMaterial;
-  const farFill = dof.bokehFarFillPass.fullscreenMaterial;
-  nearBase.fragmentShader = buildBokehBaseShader('r', true);
-  farBase.fragmentShader = buildBokehBaseShader('g', false);
-  nearFill.fragmentShader = BOKEH_FILL_COPY_FRAGMENT(THIN_LENS_NEAR_FILL_MARKER);
-  farFill.fragmentShader = BOKEH_FILL_COPY_FRAGMENT(THIN_LENS_FAR_FILL_MARKER);
-  nearBase.needsUpdate = true;
-  farBase.needsUpdate = true;
-  nearFill.needsUpdate = true;
-  farFill.needsUpdate = true;
-  /** Raw CoC for gather cover. */
-  bindCocTexture(nearBase, rawCoc);
-  bindCocTexture(nearFill, rawCoc);
-  bindCocTexture(farBase, rawCoc);
-  bindCocTexture(farFill, rawCoc);
-  const uniforms = (effect as { uniforms?: Map<string, { value: unknown }> })
-    .uniforms;
-  const farCoC = uniforms?.get('farCoCBuffer');
-  if (farCoC) farCoC.value = rawCoc;
-  dof.setFragmentShader(THIN_LENS_DOF_COMPOSITE);
-}
-
 function upgradeDofBokehQuality(effect: DepthOfFieldEffect, fNumber: number) {
   const morph = bokehIrisMorph(fNumber);
   if (dofBokehUpgraded.has(effect)) {
@@ -381,27 +235,24 @@ function upgradeDofBokehQuality(effect: DepthOfFieldEffect, fNumber: number) {
     if (prev === undefined || Math.abs(prev - morph) > 1e-4) {
       applyIrisKernels(effect, morph);
     }
-    const current = (effect as { fragmentShader?: string }).fragmentShader ?? '';
-    const dofPasses = effect as DofPasses;
-    const nearShader =
-      dofPasses.bokehNearBasePass.fullscreenMaterial.fragmentShader ?? '';
-    const nearFillShader =
-      dofPasses.bokehNearFillPass.fullscreenMaterial.fragmentShader ?? '';
-    const farFillShader =
-      dofPasses.bokehFarFillPass.fullscreenMaterial.fragmentShader ?? '';
-    if (
-      !current.includes(THIN_LENS_DOF_MARKER)
-      || !nearShader.includes(THIN_LENS_BOKEH_MARKER)
-      || !nearFillShader.includes(THIN_LENS_NEAR_FILL_MARKER)
-      || !farFillShader.includes(THIN_LENS_FAR_FILL_MARKER)
-    ) {
-      applyThinLensDofPatches(effect);
-    }
     return;
   }
   dofBokehUpgraded.add(effect);
-  applyThinLensDofPatches(effect);
+  /** Dilate near-field CoC so OOF foreground feathers over sharp background. */
+  effect.blurPass.kernelSize = KernelSize.LARGE;
   applyIrisKernels(effect, morph);
+}
+
+function applyFarFieldCoverage(effect: DepthOfFieldEffect) {
+  const dof = effect as DofPasses;
+  if (!dof.fragmentShader.includes(THIN_LENS_DOF_FAR_COVERAGE_MARKER)) {
+    dof.fragmentShader = THIN_LENS_DOF_COMPOSITE;
+    dof.setChanged?.();
+  }
+  /** `bokehScale` writes mask strength; keep the far knee after that setter. */
+  dof.maskPass.fullscreenMaterial.strength = thinLensFarMaskStrength(
+    effect.bokehScale,
+  );
 }
 
 const THIN_LENS_COC_FRAGMENT = `#include <common>
@@ -460,12 +311,12 @@ float magnitude=min(raw,cocMagnitudeCap);
 float signedDistance=s-sf;
 float axisM=abs(signedDistance);
 float deadband=${DOF_FOCUS_PLANE_DEADBAND_M};
-float rampEnd=deadband+${DOF_FOCUS_PLANE_RAMP_M};
+float nearRampEnd=deadband+${DOF_FOCUS_PLANE_RAMP_M};
+float farRampEnd=deadband+${DOF_FOCUS_PLANE_FAR_RAMP_M.toFixed(1)};
+float rampEnd=signedDistance>0.0?farRampEnd:nearRampEnd;
 float ramp=smoothstep(deadband,rampEnd,axisM);
 ramp=ramp*ramp*(3.0-2.0*ramp);
 magnitude*=ramp;
-float skyMask=smoothstep(${FOG_SKY_MASK_START}.0,${FOG_SKY_MASK_END}.0,length(viewPosition));
-magnitude*=(1.0-skyMask);
 float nearSide=signedDistance<0.0?1.0:0.0;
 float farSide=signedDistance>0.0?1.0:0.0;
 gl_FragColor.rg=magnitude*vec2(nearSide,farSide);
@@ -552,6 +403,7 @@ const SensorEffects = memo(function SensorEffects({
     const effect = dofRef.current;
     if (!effect) return;
     upgradeDofBokehQuality(effect, fNumber);
+    applyFarFieldCoverage(effect);
 
     const mat = effect.circleOfConfusionMaterial;
     if (!mat?.fragmentShader) return;
@@ -632,6 +484,12 @@ export type ThinLensSensorCanvasProps = {
   className?: string;
   /** Tap / click the live view to focus at that subject distance. */
   onAutoFocusMeters?: (meters: number | null) => void;
+  /** Viewfinder overlay placement for the AF square (0–1 of the live view). */
+  onAutoFocusPick?: (pick: { x: number; y: number; locked: boolean }) => void;
+  /** Right button is reserved for manual focus drag on the viewfinder wrapper. */
+  disableRightButtonAutoFocus?: boolean;
+  /** Registers center crosshair AF for short right-click (no drag). */
+  registerCenterAutoFocus?: (pickCenter: () => void) => void;
   /** Left-click shutter — increment to flash dim briefly. */
   shutterSignal?: number;
   /** ISO grain opacity for the live-view Noise pass. */
@@ -647,13 +505,21 @@ const TOUCH_FOCUS_TAP_PX = 12;
 function SensorFocusPicker({
   enabled,
   onAutoFocusMeters,
+  onAutoFocusPick,
+  disableRightButtonAutoFocus = false,
+  registerCenterAutoFocus,
 }: {
   enabled: boolean;
   onAutoFocusMeters: (meters: number | null) => void;
+  onAutoFocusPick?: (pick: { x: number; y: number; locked: boolean }) => void;
+  disableRightButtonAutoFocus?: boolean;
+  registerCenterAutoFocus?: (pickCenter: () => void) => void;
 }) {
   const { camera, scene, gl } = useThree();
   const onPickRef = useRef(onAutoFocusMeters);
   onPickRef.current = onAutoFocusMeters;
+  const onPickOverlayRef = useRef(onAutoFocusPick);
+  onPickOverlayRef.current = onAutoFocusPick;
   const touchTapRef = useRef<{
     pointerId: number;
     x: number;
@@ -664,6 +530,14 @@ function SensorFocusPicker({
   useEffect(() => {
     if (!enabled) return;
     const el = gl.domElement;
+
+    const reportPick = (ndcX: number, ndcY: number, locked: boolean) => {
+      onPickOverlayRef.current?.({
+        x: (ndcX + 1) / 2,
+        y: (1 - ndcY) / 2,
+        locked,
+      });
+    };
 
     const pickAtNdc = (ndcX: number, ndcY: number) => {
       camera.updateMatrixWorld();
@@ -680,15 +554,18 @@ function SensorFocusPicker({
       });
       if (!hit) {
         onPickRef.current(null);
+        reportPick(ndcX, ndcY, false);
         return;
       }
       /** Same metric as CoC `length(viewPosition)` and `cocMaterial.focusDistance`. */
       const meters = sceneToMeters(hit.distance);
       if (!Number.isFinite(meters) || meters >= FOCUS_SLIDER_FAR_METERS) {
         onPickRef.current(null);
+        reportPick(ndcX, ndcY, false);
         return;
       }
       onPickRef.current(Math.max(MIN_FOCUS_METERS, meters));
+      reportPick(ndcX, ndcY, true);
     };
 
     const pickAtClient = (clientX: number, clientY: number) => {
@@ -707,10 +584,14 @@ function SensorFocusPicker({
     };
 
     const onCanvasPointerDown = (event: PointerEvent) => {
-      // Locked: right click refocuses (left click is shutter on the wrapper).
+      // Locked: pointer-locked AF/look is handled on the viewfinder wrapper.
       if (lockOwnsCanvas()) return;
 
-      if (event.button === 2 && event.pointerType === 'mouse') {
+      if (
+        !disableRightButtonAutoFocus
+        && event.button === 2
+        && event.pointerType === 'mouse'
+      ) {
         event.preventDefault();
         pickAtNdc(0, 0);
         return;
@@ -733,12 +614,16 @@ function SensorFocusPicker({
     };
 
     const onDocPointerDown = (event: PointerEvent) => {
-      if (event.button !== 2) return;
+      if (disableRightButtonAutoFocus || event.button !== 2) return;
       if (!lockOwnsCanvas()) return;
       event.preventDefault();
       // Cursor is hidden while locked — refocus at viewfinder center.
       pickAtNdc(0, 0);
     };
+
+    registerCenterAutoFocus?.(() => {
+      pickAtNdc(0, 0);
+    });
 
     const onPointerUp = (event: PointerEvent) => {
       const tap = touchTapRef.current;
@@ -761,7 +646,9 @@ function SensorFocusPicker({
     el.addEventListener('pointercancel', onPointerCancel);
     // Capture so wrapper stopPropagation cannot swallow locked clicks.
     const onContextMenu = (event: MouseEvent) => {
-      if (!lockOwnsCanvas()) return;
+      const target = event.target;
+      const onCanvas = target instanceof Node && (target === el || el.contains(target));
+      if (!lockOwnsCanvas() && !onCanvas) return;
       event.preventDefault();
     };
 
@@ -774,7 +661,7 @@ function SensorFocusPicker({
       document.removeEventListener('pointerdown', onDocPointerDown, true);
       document.removeEventListener('contextmenu', onContextMenu, true);
     };
-  }, [camera, enabled, gl, scene]);
+  }, [camera, disableRightButtonAutoFocus, enabled, gl, registerCenterAutoFocus, scene]);
 
   return null;
 }
@@ -783,6 +670,28 @@ function SensorFocusPicker({
  * Draw the meadow once before mounting DoF, SSAO, and SMAA.
  * Those shaders compile on first use and used to hold the viewfinder blank.
  */
+/**
+ * `@react-three/postprocessing` reuses one module-level size vector. A second
+ * canvas composer (the third-person bench) can stamp the bench size onto this
+ * renderer when the sensor stack mounts, which clips the live-view PIP.
+ */
+function SensorRendererSizeGuard() {
+  const { gl, size } = useThree();
+  const scratch = useRef(new Vector2());
+
+  useFrame(() => {
+    const current = gl.getSize(scratch.current);
+    if (
+      Math.abs(current.x - size.width) > 0.5
+      || Math.abs(current.y - size.height) > 0.5
+    ) {
+      gl.setSize(size.width, size.height, true);
+    }
+  }, 0);
+
+  return null;
+}
+
 const DeferredSensorEffects = memo(function DeferredSensorEffects(props: {
   focusDistance: number | null;
   focalLength: number;
@@ -812,6 +721,9 @@ function SensorScene({
   focusDistance,
   exposureBrightness,
   onAutoFocusMeters,
+  onAutoFocusPick,
+  disableRightButtonAutoFocus = false,
+  registerCenterAutoFocus,
   shutterSignal = 0,
   isoNoiseOpacity = 0.08,
   isoNoiseChroma = 0.9,
@@ -845,11 +757,15 @@ function SensorScene({
         <SensorFocusPicker
           enabled
           onAutoFocusMeters={onAutoFocusMeters}
+          onAutoFocusPick={onAutoFocusPick}
+          disableRightButtonAutoFocus={disableRightButtonAutoFocus}
+          registerCenterAutoFocus={registerCenterAutoFocus}
         />
       ) : null}
       <FieldCameraShutterFlashController
         signal={shutterSignal}
       />
+      <SensorRendererSizeGuard />
       <DeferredSensorEffects
         focusDistance={focusDistance}
         focalLength={focalLength}

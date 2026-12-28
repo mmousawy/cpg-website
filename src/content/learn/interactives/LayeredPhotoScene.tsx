@@ -25,9 +25,9 @@ export type LearnFocusMark = {
 };
 
 /** Focus box in viewBox units. Stroke stays 4 CSS pixels via non-scaling-stroke. */
-const FOCUS_MARK_SIZE = 32;
-const FOCUS_MARK_STROKE = 4;
-const FOCUS_MARK_GREEN_MS = 200;
+export const FOCUS_MARK_SIZE = 32;
+export const FOCUS_MARK_STROKE = 4;
+export const FOCUS_MARK_GREEN_MS = 200;
 export const FOCUS_MARK_HIDE_MS = 1400;
 
 export type LayeredPhotoSceneProps = {

@@ -18,8 +18,14 @@ import {
   zoomGroupSeparation,
 } from './thinLensMath';
 import {
+  DOF_COVERAGE_FULL_PX,
+  DOF_FOCUS_PLANE_FAR_RAMP_M,
+  DOF_FOCUS_PLANE_RAMP_M,
   expectedDofBufferMagnitude,
+  SENSOR_BOKEH_CAP_PX,
   thinLensCocBufferMagnitude,
+  thinLensFarDofCoverage,
+  thinLensFarMaskStrength,
 } from './thinLensDofShared';
 
 describe('thinLensImageDistance', () => {
@@ -586,6 +592,39 @@ describe('depthOfFieldBandTwoGroup', () => {
         focusDistanceM: 5,
       }),
     ).toBeCloseTo(0, 5);
+  });
+
+  it('fades far coverage over the disc-radius knee instead of 1 px', () => {
+    expect(
+      thinLensFarDofCoverage({ cocMagnitude: 0, bokehScale: SENSOR_BOKEH_CAP_PX }),
+    ).toBe(0);
+    expect(
+      thinLensFarDofCoverage({
+        cocMagnitude: 1 / SENSOR_BOKEH_CAP_PX,
+        bokehScale: SENSOR_BOKEH_CAP_PX,
+      }),
+    ).toBeGreaterThan(0);
+    expect(
+      thinLensFarDofCoverage({
+        cocMagnitude: 1 / SENSOR_BOKEH_CAP_PX,
+        bokehScale: SENSOR_BOKEH_CAP_PX,
+      }),
+    ).toBeLessThan(1);
+    expect(
+      thinLensFarDofCoverage({
+        cocMagnitude: DOF_COVERAGE_FULL_PX / SENSOR_BOKEH_CAP_PX,
+        bokehScale: SENSOR_BOKEH_CAP_PX,
+      }),
+    ).toBeCloseTo(1, 5);
+    expect(thinLensFarMaskStrength()).toBeCloseTo(
+      SENSOR_BOKEH_CAP_PX / DOF_COVERAGE_FULL_PX,
+      5,
+    );
+  });
+
+  it('eases far CoC over a longer span than the near lawn ramp', () => {
+    expect(DOF_FOCUS_PLANE_FAR_RAMP_M).toBeGreaterThan(DOF_FOCUS_PLANE_RAMP_M);
+    expect(DOF_FOCUS_PLANE_FAR_RAMP_M.toFixed(1)).toMatch(/^\d+\.\d$/);
   });
 });
 

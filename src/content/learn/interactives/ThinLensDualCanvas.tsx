@@ -24,6 +24,9 @@ import {
 
 import type { FieldCameraCollider } from './fieldCameraCollision';
 import FieldCameraHud from './FieldCameraHud';
+import FieldCameraViewfinderOverlay, {
+  type FieldCameraAfPick,
+} from './FieldCameraViewfinderOverlay';
 import { ThinLensAmbientOcclusion } from './ThinLensAmbientOcclusion';
 import { preloadFieldCameraAssets } from './thinLensFieldCameraAssets';
 import ThinLensWorld from './ThinLensWorld';
@@ -106,6 +109,8 @@ export type ThinLensDualCanvasProps = {
   /** Wheel zoom nudges the animated focal-length target. */
   onFocalLengthNudge: (deltaMm: number) => void;
   focusMeters: number | null;
+  /** True once the eased focus rack has caught the target. */
+  focusSettled: boolean;
   onFocusMetersChange: (meters: number | null) => void;
   /** Trunk / prop cylinders for first-person walk collision. */
   walkColliders: readonly FieldCameraCollider[];
@@ -838,6 +843,7 @@ export default function ThinLensDualCanvas({
   onFocalLengthChange,
   onFocalLengthNudge,
   focusMeters,
+  focusSettled,
   onFocusMetersChange,
   walkColliders,
 }: ThinLensDualCanvasProps) {
@@ -846,6 +852,21 @@ export default function ThinLensDualCanvas({
   const [shutterSignal, setShutterSignal] = useState(0);
   const [assetsReady, setAssetsReady] = useState(false);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const [afPick, setAfPick] = useState<FieldCameraAfPick | null>(null);
+  const centerAutoFocusRef = useRef<(() => void) | null>(null);
+  const registerCenterAutoFocus = useCallback((pickCenter: () => void) => {
+    centerAutoFocusRef.current = pickCenter;
+  }, []);
+  const onCenterAutoFocus = useCallback(() => {
+    centerAutoFocusRef.current?.();
+  }, []);
+
+  const onAutoFocusPick = useCallback((pick: { x: number; y: number; locked: boolean }) => {
+    setAfPick((current) => ({
+      ...pick,
+      id: (current?.id ?? 0) + 1,
+    }));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -985,6 +1006,11 @@ export default function ThinLensDualCanvas({
     onCameraAimChange,
     onCameraHoverChange,
     onFocalLengthNudge,
+    apertureIndex,
+    onApertureIndexChange,
+    focusMeters,
+    onFocusMetersChange,
+    onCenterAutoFocus,
     onShutter,
   });
 
@@ -1063,7 +1089,16 @@ export default function ThinLensDualCanvas({
               isoNoiseOpacity={isoGrain.opacity}
               isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
               onAutoFocusMeters={onFocusMetersChange}
+              onAutoFocusPick={onAutoFocusPick}
+              disableRightButtonAutoFocus
+              registerCenterAutoFocus={registerCenterAutoFocus}
               shutterSignal={shutterSignal}
+            />
+            <FieldCameraViewfinderOverlay
+              focalLength={focalLength}
+              apertureFNumber={fNumber}
+              afPick={afPick}
+              focusSettled={focusSettled}
             />
             {locomotion.stickVisual ? (
               <VirtualStick

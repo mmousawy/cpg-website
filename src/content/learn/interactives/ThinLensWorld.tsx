@@ -19,7 +19,6 @@ import {
   DirectionalLight,
   DoubleSide,
   HemisphereLight,
-  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -44,6 +43,13 @@ import {
   sunDirectionUniform,
   thinLensSunDirection,
 } from './thinLensCloudShadows';
+
+import {
+  grassBendAngleUniform,
+  grassWindSpeedUniform,
+  thinLensWindHeading,
+  tickThinLensWind,
+} from './thinLensTreeWind';
 
 import {
   BARREL_RADIUS,
@@ -71,11 +77,23 @@ import {
   type ThinLensTreeView,
   type TreeId,
 } from './thinLensSceneShared';
+import {
+  GRASS_CLIPMAP_INNER_SHARE,
+  GRASS_CLIPMAP_MID_SHARE,
+  GRASS_RADIUS_MAX_M,
+  GRASS_RADIUS_MID_M,
+  GRASS_RADIUS_WIDE_M,
+  grassViewRadiusScene,
+} from './thinLensGrassPlacement';
 import { THIN_LENS_GRASS_TEXTURE_GLSL } from './thinLensGrassShaderChunks';
 import {
   loadGrassFieldTextures,
   type GrassFieldTextures,
 } from './thinLensGrassTextures';
+import {
+  getGrassAlbedoTexture,
+  getMeadowGroundAlbedoTexture,
+} from './thinLensMeadowTextures';
 import {
   getForestPrototype,
   writeForestInstanceMatrix,
@@ -88,6 +106,14 @@ import {
   RANGE_TERRAIN_HALF,
   terrainOffsetY,
 } from './thinLensTerrain';
+import {
+  FAR_RADIAL_SEGMENTS,
+  getTerrainMeshHeightTextures,
+  NEAR_GROUND_SEGMENTS,
+  RANGE_RADIAL_SEGMENTS,
+  terrainMeshPointAt,
+  THIN_LENS_TERRAIN_MESH_GLSL,
+} from './thinLensTerrainMesh';
 import {
   TREE_MODEL_URLS,
   buildRandomForestPoses,
@@ -278,14 +304,6 @@ function TreeMesh3D({
   );
 }
 
-/** Single ground mesh resolution (tiled LODs left visible seams). */
-/** Segment density for the lawn-sized mesh (was tuned for the old 7200 square). */
-/** Valley mesh. Rings outside this share its edge so the seam doesn't gap. */
-const NEAR_GROUND_SEGMENTS = 112;
-/** Steps from the valley edge out to the near ranges. */
-const RANGE_RADIAL_SEGMENTS = 40;
-/** Backdrop ranges, still coarser than the slopes you can walk toward. */
-const FAR_RADIAL_SEGMENTS = 12;
 const GROUND_WALL_SEGMENTS = 48;
 /** Short earth lip under the meadow (scene units). */
 const GROUND_SLAB_DEPTH = 180;
@@ -1034,16 +1052,6 @@ function buildWorldTerrainGeometry(): BufferGeometry {
   for (let i = 0; i < segments; i += 1) perimeter.push(grid[0]![segments - i]!);
   for (let i = 0; i < segments; i += 1) perimeter.push(grid[i]![0]!);
 
-  const pointAt = (half: number, edgeIndex: number) => {
-    const side = Math.floor(edgeIndex / segments) % 4;
-    const i = edgeIndex % segments;
-    const along = -half + (2 * half * i) / segments;
-    if (side === 0) return { x: along, z: half };
-    if (side === 1) return { x: half, z: -along };
-    if (side === 2) return { x: -along, z: -half };
-    return { x: -half, z: along };
-  };
-
   const addRing = (
     innerHalf: number,
     outerHalf: number,
@@ -1056,7 +1064,7 @@ function buildWorldTerrainGeometry(): BufferGeometry {
       const half = innerHalf + (outerHalf - innerHalf) * u;
       const loop: number[] = [];
       for (let edge = 0; edge < current.length; edge += 1) {
-        const { x, z } = pointAt(half, edge);
+        const { x, z } = terrainMeshPointAt(half, edge, segments);
         loop.push(addVertex(x, z));
       }
       for (let edge = 0; edge < current.length; edge += 1) {
@@ -1148,6 +1156,7 @@ function Ground() {
     uniforms: {
       uBase: { value: new Color('#8a7358') },
       uShade: { value: new Color('#6e5844') },
+      uGroundAlbedo: { value: getMeadowGroundAlbedoTexture() },
       uSunDir: sunDirectionUniform,
       uCloudTime: cloudShadowTimeUniform,
       uCloudSeed: cloudLayoutSeedUniform,
@@ -1169,6 +1178,7 @@ function Ground() {
       precision highp float;
       uniform vec3 uBase;
       uniform vec3 uShade;
+      uniform sampler2D uGroundAlbedo;
       uniform vec3 uSunDir;
       varying vec3 vWorldPos;
       varying vec3 vNormal;
@@ -1208,9 +1218,12 @@ function Ground() {
         faceUV += vec2(faceId, faceId * 0.37);
 
         float blot = valueNoise(faceUV * 1.6 + 2.4);
+        vec3 gen = texture2D(uGroundAlbedo, vWorldPos.xz * 0.008 + faceUV * 0.04).rgb;
+        float genLuma = dot(gen, vec3(0.299, 0.587, 0.114));
         float fleck = hash21(floor(faceUV * 14.0 + faceId));
-        vec3 col = mix(uBase, uShade, blot * 0.35);
-        col *= 0.96 + 0.08 * fleck;
+        vec3 col = mix(uBase, uShade, blot * 0.28 + (1.0 - genLuma) * 0.18);
+        col *= 0.94 + 0.10 * fleck;
+        col *= 0.92 + genLuma * 0.16;
 
         vec3 sun = normalize(uSunDir);
         float key = max(0.0, dot(n, sun));
@@ -1238,6 +1251,7 @@ function Ground() {
         .replace(
           'varying vec3 vCloudWorldPos;',
           /* glsl */ `varying vec3 vCloudWorldPos;
+uniform sampler2D uGroundAlbedo;
 float tlHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -1267,11 +1281,18 @@ float tlNoise(vec2 p) {
   float rib = tlNoise(vec2(side * 0.012, along * 0.00125) - 1.4);
   diffuseColor.rgb *= mix(1.0, mix(0.9, 1.06, run), crest * 0.32);
   diffuseColor.rgb *= mix(1.0, mix(0.88, 1.1, rib), crest * crest * 0.28);
+  vec3 genA = sRGBTransferEOTF(vec4(texture2D(uGroundAlbedo, xz * 0.0026).rgb, 1.0)).rgb;
+  vec3 genB = sRGBTransferEOTF(vec4(texture2D(uGroundAlbedo, xz * 0.011 + vec2(0.37, 0.19)).rgb, 1.0)).rgb;
+  vec3 genC = sRGBTransferEOTF(vec4(texture2D(uGroundAlbedo, xz * 0.027 + vec2(0.11, 0.53)).rgb, 1.0)).rgb;
+  vec3 gen = mix(mix(genA, genB, 0.46), genC, 0.24);
+  float meadowAmt = 1.0 - crest * 0.88;
+  diffuseColor.rgb = mix(diffuseColor.rgb, gen, 0.58 * meadowAmt);
 }`,
         );
+      shader.uniforms.uGroundAlbedo = { value: getMeadowGroundAlbedoTexture() };
     };
     mat.customProgramCacheKey = () =>
-      'thinLensMeadowGround-streaks-v5-cloud-v40';
+      'thinLensMeadowGround-gen-v2-cloud-v40';
     mat.needsUpdate = true;
     return mat;
   }, []);
@@ -1297,24 +1318,27 @@ float tlNoise(vec2 p) {
 }
 
 /**
- * Infinite lawn (reference-style): fixed {@link GRASS_INSTANCE_COUNT} slots wrap
- * around the walker in the vertex shader — density does not scale with lawn area.
+ * GPU-placed lawn. Instance hashes stay on the mesh; the vertex shader wraps
+ * blades around the player in world space and culls anything off screen.
+ * Zoom lengthens radius without tying blade positions to camera tilt or yaw.
  */
-const GRASS_PATCH_SIZE = 760;
-const GRASS_PATCH_HALF = GRASS_PATCH_SIZE * 0.5;
-const GRASS_INSTANCE_BUFFER = 72_000;
+const GRASS_INSTANCE_BUFFER = 96_000;
 /** Drawn instances — lower on iso bench (second canvas in the playground). */
-const GRASS_DRAW_BENCH = 44_000;
-const GRASS_DRAW_SENSOR = 58_000;
+const GRASS_DRAW_BENCH = 68_000;
+const GRASS_DRAW_SENSOR = 96_000;
 /** ~0.35–0.45 m at tree scale — meadow lawn, not reed height. */
 const GRASS_BLADE_HEIGHT = TREE_DISPLAY_HEIGHT * (0.38 / 10);
 const GRASS_BLADE_BASE_WIDTH = GRASS_BLADE_HEIGHT * 0.14;
 /** Soft clamp on instance Y scale after clump × jitter. */
 const GRASS_SCALE_MIN = 0.48;
 const GRASS_SCALE_MAX = 1.22;
-/** Widen cards in XZ so blades stay above sub-pixel at eye height. */
+/** Base card width vs height; fragment mask owns the needle silhouette. */
 const GRASS_WIDTH_FROM_HEIGHT = 0.72;
-const GRASS_EMBED = 0.38;
+/** Extra card width so the fragment AA fringe is not clipped by the mesh. */
+const GRASS_CARD_PAD = 1.38;
+const GRASS_EMBED = 0.22;
+/** Keep distant cards from collapsing into sparkling 1px stairs. */
+const GRASS_MIN_BLADE_PX = 2.28;
 
 function grassHash(i: number): number {
   const n = Math.sin(i * 127.1 + 311.7) * 43758.5453123;
@@ -1322,8 +1346,9 @@ function grassHash(i: number): number {
 }
 
 /**
- * Crossed tapered cards (X profile). A single card goes invisible edge-on in
- * the isometric bench; the cross keeps coverage from every yaw.
+ * Crossed padded cards (X profile). A single card goes invisible edge-on in
+ * the isometric bench; the cross keeps coverage from every yaw. The fragment
+ * shader tapers each card into a blade so silhouettes can antialias.
  */
 function createGrassBladeGeometry(
   height = GRASS_BLADE_HEIGHT,
@@ -1333,14 +1358,13 @@ function createGrassBladeGeometry(
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
+  const halfW = (baseWidth * 0.5) * GRASS_CARD_PAD;
 
   const pushCard = (axis: 'x' | 'z') => {
     const base = positions.length / 3;
     for (let i = 0; i <= segments; i += 1) {
       const t = i / segments;
       const y = t * height;
-      /** Quadratic taper → needle tip. */
-      const halfW = (baseWidth * 0.5) * (1 - t) * (1 - t);
       if (axis === 'x') {
         positions.push(-halfW, y, 0, halfW, y, 0);
       } else {
@@ -1352,14 +1376,6 @@ function createGrassBladeGeometry(
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
       }
     }
-    /** Collapse the tip to a single point. */
-    const tip = base + segments * 2;
-    positions[tip * 3] = 0;
-    positions[tip * 3 + 1] = height;
-    positions[tip * 3 + 2] = 0;
-    positions[tip * 3 + 3] = 0;
-    positions[tip * 3 + 4] = height;
-    positions[tip * 3 + 5] = 0;
   };
 
   pushCard('x');
@@ -1373,16 +1389,18 @@ function createGrassBladeGeometry(
   return geo;
 }
 
-/** Player-centered patch — slots wrap in the vertex shader (reference-style). */
+/** Player-centered radius; only cells in the current camera frustum are drawn. */
 function GrassField({
   exposure,
   bench,
   cameraView,
+  focalLength,
 }: {
   exposure: number;
   /** Iso bench needs a lift; live view must not wash out under aperture gain. */
   bench: boolean;
   cameraView: ThinLensCameraView;
+  focalLength: number;
 }) {
   const [maps, setMaps] = useState<GrassFieldTextures | null>(null);
 
@@ -1403,6 +1421,7 @@ function GrassField({
       exposure={exposure}
       bench={bench}
       cameraView={cameraView}
+      focalLength={focalLength}
       maps={maps}
     />
   );
@@ -1412,20 +1431,28 @@ function GrassBlades({
   exposure,
   bench,
   cameraView,
+  focalLength,
   maps,
 }: {
   exposure: number;
   bench: boolean;
   cameraView: ThinLensCameraView;
+  focalLength: number;
   maps: GrassFieldTextures;
 }) {
   const { heightMap, bladeVarietyMap, noiseMap } = maps;
+  const meshHeights = getTerrainMeshHeightTextures();
+  const cameraViewRef = useRef(cameraView);
+  useLayoutEffect(() => {
+    cameraViewRef.current = cameraView;
+  }, [cameraView]);
 
   const material = useStableShaderMaterial(() => {
     const mat = new ShaderMaterial({
       side: DoubleSide,
       transparent: false,
       depthWrite: true,
+      alphaToCoverage: bench,
       fog: true,
       polygonOffset: true,
       polygonOffsetFactor: -0.35,
@@ -1437,17 +1464,33 @@ function GrassBlades({
         uCloudTime: cloudShadowTimeUniform,
         uCloudSeed: cloudLayoutSeedUniform,
         uHeightMap: { value: heightMap },
+        uValleyHeightMap: { value: meshHeights.valleyHeightMap },
+        uRangeRingHeightMap: { value: meshHeights.rangeRingHeightMap },
+        uFarRingHeightMap: { value: meshHeights.farRingHeightMap },
         uBladeVariety: { value: bladeVarietyMap },
         uNoiseTexture: { value: noiseMap },
+        uGrassAlbedo: { value: getGrassAlbedoTexture() },
+        uGroundAlbedo: { value: getMeadowGroundAlbedoTexture() },
         uWindDirection: { value: 0.85 },
-        uWindSpeed: { value: 0.009 },
+        uWindSpeed: grassWindSpeedUniform,
         uHeightNoiseFrequency: { value: 2.8 },
         uHeightNoiseAmplitude: { value: 0.26 },
-        uMaxBendAngle: { value: 0.14 },
+        uMaxBendAngle: grassBendAngleUniform,
         uPlayerXZ: { value: new Vector3() },
-        uPatchSize: { value: GRASS_PATCH_SIZE },
-        uPatchHalf: { value: GRASS_PATCH_HALF },
+        uGrassRadius: { value: grassViewRadiusScene(focalLength, bench) },
+        uWideRadius: { value: GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER },
+        uMidRadius: { value: GRASS_RADIUS_MID_M * WORLD_UNITS_PER_METER },
+        uOuterRadius: { value: GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER },
+        uPatchHalf: {
+          value: bench
+            ? grassViewRadiusScene(focalLength, true)
+            : GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER,
+        },
+        uBench: { value: bench ? 1 : 0 },
         uGroundY: { value: GROUND_Y },
+        uViewportHeight: { value: 1 },
+        uMinBladePx: { value: GRASS_MIN_BLADE_PX },
+        uGrassPass: { value: 0 },
       },
       vertexShader: /* glsl */ `
       uniform float uTime;
@@ -1457,20 +1500,29 @@ function GrassBlades({
       uniform float uHeightNoiseAmplitude;
       uniform float uMaxBendAngle;
       uniform sampler2D uHeightMap;
+      uniform sampler2D uValleyHeightMap;
+      uniform sampler2D uRangeRingHeightMap;
+      uniform sampler2D uFarRingHeightMap;
       uniform sampler2D uBladeVariety;
       uniform sampler2D uNoiseTexture;
       uniform vec3 uPlayerXZ;
-      uniform float uPatchSize;
+      uniform float uGrassRadius;
+      uniform float uWideRadius;
+      uniform float uMidRadius;
+      uniform float uOuterRadius;
       uniform float uPatchHalf;
+      uniform float uBench;
       uniform float uGroundY;
-
-      attribute vec4 aBladeSeed;
+      uniform float uViewportHeight;
+      uniform float uMinBladePx;
 
       varying float vH;
       varying float vBladeShade;
       varying float vDepthLayer;
       varying float vPatchFade;
       varying float vWidth;
+      varying float vCardPad;
+      varying vec2 vBladeUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
       varying vec3 vTint;
@@ -1478,72 +1530,125 @@ function GrassBlades({
       #include <fog_pars_vertex>
 
       ${THIN_LENS_GRASS_TEXTURE_GLSL}
+      ${THIN_LENS_TERRAIN_MESH_GLSL}
 
       const float GRASS_SCALE_MIN = ${GRASS_SCALE_MIN};
       const float GRASS_SCALE_MAX = ${GRASS_SCALE_MAX};
       const float GRASS_EMBED = ${GRASS_EMBED};
 
+      float grassHash21(vec2 p) {
+        vec2 q = floor(p + 0.5);
+        vec3 p3 = fract(vec3(q.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      vec2 grassWrapWorldXZ(vec2 slotXZ, vec2 playerXZ, float wrapSize) {
+        vec2 tile = floor((playerXZ - slotXZ) / wrapSize + 0.5);
+        return slotXZ + tile * wrapSize;
+      }
+
+      vec4 grassWorldSeed(vec2 xz) {
+        vec2 cell = floor(xz * 8.0);
+        return vec4(
+          grassHash21(cell),
+          grassHash21(cell + vec2(17.0, 9.0)),
+          grassHash21(cell + vec2(3.0, 29.0)),
+          grassHash21(cell + vec2(41.0, 13.0))
+        );
+      }
+
       vec3 grassBladeColor(float variety) {
-        vec3 straw = vec3(0.52, 0.40, 0.24);
-        vec3 olive = vec3(0.34, 0.42, 0.26);
-        vec3 lush = vec3(0.20, 0.46, 0.26);
+        vec3 straw = vec3(0.43, 0.42, 0.30);
+        vec3 olive = vec3(0.32, 0.41, 0.29);
+        vec3 lush = vec3(0.27, 0.42, 0.30);
         float t = clamp(variety, 0.0, 1.0);
         vec3 c = t < 0.5
           ? mix(straw, olive, t * 2.0)
           : mix(olive, lush, (t - 0.5) * 2.0);
         float l = dot(c, vec3(0.299, 0.587, 0.114));
-        return mix(vec3(l), c, 1.28);
-      }
-
-      mat3 grassRotate3d(vec3 axis, float angle) {
-        axis = normalize(axis);
-        float s = sin(angle);
-        float c = cos(angle);
-        float oc = 1.0 - c;
-        return mat3(
-          oc * axis.x * axis.x + c,
-          oc * axis.x * axis.y - axis.z * s,
-          oc * axis.z * axis.x + axis.y * s,
-          oc * axis.x * axis.y + axis.z * s,
-          oc * axis.y * axis.y + c,
-          oc * axis.y * axis.z - axis.x * s,
-          oc * axis.z * axis.x - axis.y * s,
-          oc * axis.y * axis.z + axis.x * s,
-          oc * axis.z * axis.z + c
-        );
+        return mix(vec3(l), c, 0.82);
       }
 
       void main() {
         vH = uv.y;
-        vec2 slotXZ = instanceMatrix[3].xz;
-
-        float relX = mod(slotXZ.x - uPlayerXZ.x + uPatchHalf, uPatchSize) - uPatchHalf;
-        float relZ = mod(slotXZ.y - uPlayerXZ.z + uPatchHalf, uPatchSize) - uPatchHalf;
-        vec2 worldXZ = uPlayerXZ.xz + vec2(relX, relZ);
+        vec2 hash = instanceMatrix[3].xz;
+        vec2 wrapHash = hash;
+        float wrapHalf = uPatchHalf;
+        float ringMin = 0.0;
+        if (uBench < 0.5) {
+          float innerShare = ${GRASS_CLIPMAP_INNER_SHARE.toFixed(2)};
+          float midShare = ${GRASS_CLIPMAP_MID_SHARE.toFixed(2)};
+          if (hash.x < innerShare) {
+            wrapHalf = uWideRadius;
+            wrapHash = vec2(hash.x / innerShare, hash.y);
+          } else if (hash.x < innerShare + midShare) {
+            wrapHalf = uMidRadius;
+            wrapHash = vec2((hash.x - innerShare) / midShare, hash.y);
+            ringMin = uWideRadius * 0.92;
+          } else {
+            wrapHalf = uOuterRadius;
+            wrapHash = vec2((hash.x - innerShare - midShare) / max(1.0 - innerShare - midShare, 0.001), hash.y);
+            ringMin = uMidRadius * 0.92;
+          }
+        }
+        float wrapSize = max(wrapHalf * 2.0, 1.0);
+        vec2 slotXZ = (wrapHash - 0.5) * wrapSize;
+        vec2 worldXZ = grassWrapWorldXZ(slotXZ, uPlayerXZ.xz, wrapSize);
+        vec4 bladeSeed = grassWorldSeed(worldXZ);
 
         float alive = 1.0;
         if (abs(worldXZ.x) > THIN_LENS_GRASS_HALF || abs(worldXZ.y) > THIN_LENS_GRASS_HALF) {
           alive = 0.0;
         }
 
-        float patchRing = max(abs(relX), abs(relZ)) / uPatchHalf;
-        float patchFade = 1.0 - smoothstep(0.55, 0.98, patchRing);
+        vec2 rel = worldXZ - uPlayerXZ.xz;
+        float horizDist = length(rel);
+        if (ringMin > 0.0 && horizDist < ringMin) {
+          alive = 0.0;
+        }
+        float patchRing = horizDist / max(uGrassRadius, 1.0);
+        float distM = horizDist / ${WORLD_UNITS_PER_METER.toFixed(3)};
+        float radiusM = uGrassRadius / ${WORLD_UNITS_PER_METER.toFixed(3)};
+        float edgeFade = (1.0 - smoothstep(0.58, 1.0, patchRing));
         float lawnRing = max(abs(worldXZ.x), abs(worldXZ.y)) / THIN_LENS_GRASS_HALF;
-        patchFade *= 1.0 - smoothstep(0.82, 1.0, lawnRing);
-        vPatchFade = patchFade;
+        edgeFade *= 1.0 - smoothstep(0.78, 1.0, lawnRing);
+
+        vec4 meshSample = thinLensTerrainMeshSample(worldXZ);
+        float terrainY = meshSample.x;
+        vec4 rootView = viewMatrix * vec4(worldXZ.x, uGroundY + terrainY, worldXZ.y, 1.0);
+        vec4 rootClip = projectionMatrix * rootView;
+        if (rootClip.w > 1.0e-5) {
+          vec2 ndc = rootClip.xy / rootClip.w;
+          if (abs(ndc.x) > 1.55 || abs(ndc.y) > 1.62) {
+            alive = 0.0;
+          }
+        } else {
+          alive = 0.0;
+        }
+        float alpine = smoothstep(95.0, 245.0, terrainY);
+        edgeFade *= 1.0 - alpine * 0.82;
 
         vec2 clumpCell = floor(worldXZ * 0.38);
         vec3 clumpNoise = texture2D(uNoiseTexture, clumpCell * 0.0042).rgb;
         float clump = clumpNoise.r * 0.62 + clumpNoise.g * 0.38;
-        float edgeDensity = smoothstep(0.7, 0.98, patchRing) * 0.26;
-        if (aBladeSeed.x > 0.56 + clump * 0.4 + edgeDensity) {
+        float colorLod = 1.0 - smoothstep(radiusM * 0.72, radiusM * 1.04, distM);
+        float densLod = 1.0 - smoothstep(radiusM * 0.84, radiusM * 1.06, distM);
+        float ragged = clamp(
+          colorLod * edgeFade + (clump - 0.5) * 0.10 * (1.0 - colorLod * edgeFade),
+          0.0,
+          1.0
+        );
+        float densFade = clamp(
+          densLod * edgeFade + (clump - 0.5) * 0.08 * (1.0 - densLod * edgeFade),
+          0.0,
+          1.0
+        );
+        vPatchFade = ragged;
+        if (densFade < 0.015) {
           alive = 0.0;
         }
-
-        vec4 heightSample = grassHeightBilinear(worldXZ);
-        float terrainY = heightSample.r;
-        float alpine = smoothstep(110.0, 230.0, terrainY);
-        if (aBladeSeed.x > mix(1.02, 0.1, alpine)) {
+        if (bladeSeed.x > mix(1.02, 0.16, alpine)) {
           alive = 0.0;
         }
 
@@ -1553,6 +1658,8 @@ function GrassBlades({
           vBladeShade = 1.0;
           vDepthLayer = 0.0;
           vWidth = 0.0;
+          vCardPad = 1.0;
+          vBladeUv = vec2(0.0);
           vWorldNormal = vec3(0.0, 1.0, 0.0);
           vWorldPos = vec3(0.0);
           vTint = vec3(0.0);
@@ -1562,13 +1669,15 @@ function GrassBlades({
 
         float colorField = grassBladeVariety(worldXZ);
         vTint = grassBladeColor(colorField);
-        float h0Early = aBladeSeed.y;
-        float h1Early = aBladeSeed.z;
-        float h2Early = aBladeSeed.w;
-        vBladeShade = 0.94 + h1Early * 0.12;
-        vTint *= 0.96 + h2Early * 0.08;
+        float h0Early = bladeSeed.y;
+        float h1Early = bladeSeed.z;
+        float h2Early = bladeSeed.w;
+        vBladeShade = 0.97 + h1Early * 0.08;
+        vTint *= 0.98 + h2Early * 0.05;
         vDepthLayer = h2Early;
-        vWidth = 1.0 - abs(uv.x - 0.5) * 1.7;
+        vBladeUv = uv;
+        vCardPad = ${GRASS_CARD_PAD};
+        vWidth = 1.0 - abs(uv.x - 0.5) * 2.0;
 
         vec3 heightNoise = texture2D(
           uNoiseTexture,
@@ -1585,21 +1694,21 @@ function GrassBlades({
         float bladeT = h0 * 0.55 + pow(h1, 1.35) * 0.45;
         float bladeJitter = 0.72 + h2 * 0.56;
         float span = GRASS_SCALE_MAX - GRASS_SCALE_MIN;
+        float distScale = mix(0.82, 1.0, smoothstep(0.0, 0.70, densFade));
         float sy = clamp(
           (GRASS_SCALE_MIN + bladeT * span * bladeJitter * (0.82 + heightModifier))
-            * mix(0.72, 1.0, patchFade)
-            * mix(1.0, 0.5, alpine),
-          GRASS_SCALE_MIN * 0.35,
+            * mix(0.86, 1.0, smoothstep(0.08, 0.86, densFade))
+            * distScale
+            * mix(1.0, 0.42, alpine),
+          GRASS_SCALE_MIN * 0.08,
           GRASS_SCALE_MAX
         );
 
         float h = vH;
         vec3 p = position;
-        float widthMul = (0.84 + h1 * 0.36) * ${GRASS_WIDTH_FROM_HEIGHT};
+        float widthMul = (0.84 + h1 * 0.36) * ${GRASS_WIDTH_FROM_HEIGHT}
+          * mix(0.90, 1.0, densFade);
         p = vec3(p.x * sy * widthMul, p.y * sy, p.z * sy * widthMul);
-
-        float widthT = smoothstep(0.42, 0.98, h);
-        p.xz *= mix(0.72, 1.0, widthT);
 
         float leanT = clamp((sy - GRASS_SCALE_MIN) / (GRASS_SCALE_MAX - GRASS_SCALE_MIN), 0.0, 1.0);
         float curveAmt = (0.22 + h2 * 0.78) * (0.45 + leanT * 0.75);
@@ -1611,7 +1720,7 @@ function GrassBlades({
         p.z += curveSign * bendT * bendT * bend * 0.4;
         p.y -= bendT * bendT * bend * 0.14;
 
-        vec3 surfN = normalize(vec3(heightSample.g, 1.0, heightSample.b));
+        vec3 surfN = normalize(meshSample.yzw);
         vec3 up = normalize(mix(vec3(0.0, 1.0, 0.0), surfN, 0.94));
         float yaw = (h0 * 0.37 + h1 * 0.63) * 6.2831853;
         vec3 east = vec3(1.0, 0.0, 0.0);
@@ -1642,27 +1751,44 @@ function GrassBlades({
 
         float cw = cos(uWindDirection);
         float swv = sin(uWindDirection);
+        vec2 windMeters = worldXZ / ${WORLD_UNITS_PER_METER.toFixed(4)};
+        float phase = windMeters.x * 0.35 + windMeters.y * 0.25;
+        float gust = sin(uTime * 1.6 + phase) * 0.35
+          + sin(uTime * 3.1 + phase * 2.1) * 0.12;
+        float sideGust = cos(uTime * 1.2 + phase * 0.8) * 0.18;
         vec2 windDrift = vec2(cw, swv) * uTime * uWindSpeed;
-        vec2 windUv = worldXZ * 0.00026 + windDrift;
-        float windMain = texture2D(uNoiseTexture, windUv).r;
-        float windGust = texture2D(uNoiseTexture, worldXZ * 0.00011 + windDrift * 0.35).g;
-        float windT = windMain * 0.78 + windGust * 0.22;
-        float gust = 0.84 + 0.16 * sin(uTime * 0.38 + dot(worldXZ, vec2(0.0016, 0.0021)));
+        float windT = texture2D(uNoiseTexture, worldXZ * 0.00026 + windDrift).r;
+        gust *= 0.82 + 0.18 * windT;
+        sideGust *= 0.82 + 0.18 * windT;
 
-        vec3 windHoriz = normalize(vec3(cw, 0.0, swv));
-        vec3 windAxis = normalize(cross(up, windHoriz));
-        if (dot(windAxis, windAxis) < 0.0001) {
-          windAxis = tangent;
-        }
-        float bendWeight = 0.55 + h2 * 0.45;
-        float angle = (windT - 0.5) * 2.0 * uMaxBendAngle * bendWeight * gust;
-        vec3 fromBase = grassRotate3d(windAxis, angle) * worldOffset;
+        float windBend = h * h;
+        float bladeH = ${GRASS_BLADE_HEIGHT.toFixed(4)} * sy;
+        vec2 windDir = vec2(cw, swv);
+        vec2 sideDir = vec2(-swv, cw);
+        vec2 swayXZ = (windDir * gust + sideDir * sideGust) * windBend * bladeH * uMaxBendAngle;
+        vec3 fromBase = worldOffset;
+        fromBase.x += swayXZ.x;
+        fromBase.z += swayXZ.y;
+        fromBase.y -= length(swayXZ) * 0.12 * h;
 
         vec3 world = worldBase + fromBase;
+        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+        vec4 clipPosition = projectionMatrix * mvPosition;
+        float clipW = max(abs(clipPosition.w), 1.0e-4);
+        float worldPerPx = (2.0 * clipW)
+          / max(uViewportHeight * projectionMatrix[1][1], 1.0e-4);
+        float bladeWorldW = ${GRASS_BLADE_BASE_WIDTH} * sy * widthMul;
+        float bladePx = bladeWorldW / max(worldPerPx, 1.0e-5);
+        float widen = max(1.0, uMinBladePx / max(bladePx, 1.0e-3));
+        widen = mix(1.0, widen, max(densFade, 0.62));
+        if (widen > 1.0) {
+          vec3 widened = worldBase + fromBase * vec3(widen, 1.0, widen);
+          world = mix(world, widened, 0.92);
+          mvPosition = viewMatrix * vec4(world, 1.0);
+        }
         vWorldPos = world;
         vWorldNormal = normalize(basis * normal);
 
-        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }
@@ -1671,11 +1797,16 @@ function GrassBlades({
       precision highp float;
       uniform vec3 uSunDir;
       uniform float uGain;
+      uniform float uGrassPass;
+      uniform sampler2D uGrassAlbedo;
+      uniform sampler2D uGroundAlbedo;
       varying float vH;
       varying float vBladeShade;
       varying float vDepthLayer;
       varying float vPatchFade;
       varying float vWidth;
+      varying float vCardPad;
+      varying vec2 vBladeUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
       varying vec3 vTint;
@@ -1686,19 +1817,37 @@ function GrassBlades({
 
       void main() {
         float t = smoothstep(0.0, 1.0, vH);
-        vec3 col = sRGBTransferEOTF(vec4(vTint, 1.0)).rgb;
-        col *= mix(0.9, 1.1, pow(t, 0.85));
+        float across = abs(vBladeUv.x - 0.5) * 2.0;
+        float profile = mix(1.0, 0.05, pow(clamp(vH, 0.0, 1.0), 1.12));
+        float edge = profile / max(vCardPad, 1.0);
+        float sdf = edge - across;
+        float aa = max(fwidth(sdf), 1.0e-4);
+        float coverage = smoothstep(-aa, aa, sdf);
+        coverage *= 1.0 - smoothstep(0.93, 1.0, vH);
+        coverage *= smoothstep(0.0, 0.96, vPatchFade);
+        if (coverage < 0.02) discard;
+
+        vec3 bladeGen = texture2D(uGrassAlbedo, vWorldPos.xz * 0.018).rgb;
+        vec3 grainGen = texture2D(uGrassAlbedo, vWorldPos.xz * 0.047 + vec2(0.29, 0.13)).rgb;
+        vec3 tint = mix(vTint, bladeGen, 0.48);
+        tint = mix(tint, grainGen, 0.18 + t * 0.1);
+        vec3 col = sRGBTransferEOTF(vec4(tint, 1.0)).rgb;
+        col *= mix(0.86, 0.96, pow(t, 0.85));
         col *= vBladeShade;
-        col *= mix(0.82, 1.0, smoothstep(0.0, 0.38, t));
+        col *= mix(0.80, 1.0, smoothstep(0.0, 0.38, t));
 
         vec3 n = normalize(vWorldNormal);
         vec3 sunD = normalize(uSunDir);
+        // Grass → camera. Ortho bench rays are parallel, so use camera back.
+        vec3 viewDir = isOrthographic
+          ? normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]))
+          : normalize(cameraPosition - vWorldPos);
         float ndl = abs(dot(n, sunD));
-        float sun = 0.48 + ndl * 0.44;
-        sun = mix(sun, sun + 0.08, t);
+        float sun = 0.50 + ndl * 0.32;
+        sun = mix(sun, sun + 0.04, t);
 
-        float edge = mix(0.92, 1.0, clamp(vWidth, 0.0, 1.0));
-        col *= mix(1.0, edge, smoothstep(0.25, 0.9, t) * 0.45);
+        float bladeEdge = mix(0.9, 1.0, clamp(vWidth, 0.0, 1.0));
+        col *= mix(1.0, bladeEdge, smoothstep(0.25, 0.9, t) * 0.45);
 
         float stack = 0.94 + vDepthLayer * 0.12;
         col *= mix(1.0, stack, smoothstep(0.35, 0.95, t) * 0.35);
@@ -1707,9 +1856,38 @@ function GrassBlades({
         cloudSh = mix(cloudSh, 1.0, 0.28);
         col *= sun * uGain * cloudSh;
 
-        col *= mix(0.9, 1.0, vPatchFade);
+        float towardSun = clamp(dot(-viewDir, sunD), 0.0, 1.0);
+        float sunGate = smoothstep(0.12, 0.78, towardSun);
+        sunGate *= sunGate;
+        float nearSpec = smoothstep(0.18, 0.82, vPatchFade);
 
-        gl_FragColor = vec4(col, 1.0);
+        vec3 transLight = sunD + n * 0.35;
+        float transLen = length(transLight);
+        transLight = transLen > 1.0e-4 ? transLight / transLen : sunD;
+        float sssAlign = clamp(dot(-viewDir, transLight), 0.0, 1.0);
+        float sss = pow(sssAlign, 2.4) * mix(0.32, 1.0, sunGate);
+        float thin = mix(0.28, 1.0, t) * mix(0.55, 1.0, 1.0 - clamp(vWidth, 0.0, 1.0));
+        sss *= thin * cloudSh * nearSpec;
+        col += col * vec3(1.12, 1.22, 0.62) * sss * 0.42;
+
+        vec3 meadowGround = sRGBTransferEOTF(
+          vec4(texture2D(uGroundAlbedo, vWorldPos.xz * 0.0026).rgb, 1.0)
+        ).rgb;
+        meadowGround *= uGain * mix(0.9, 1.0, cloudSh);
+        float toGround = 1.0 - smoothstep(0.04, 0.94, vPatchFade);
+        col = mix(col, meadowGround, toGround * 0.88);
+
+        /**
+         * Pass 0 writes the solid core so CoC depth matches the blade.
+         * Pass 1 soft-alphas the fringe for live-view AA without MSAA.
+         */
+        if (uGrassPass < 0.5) {
+          if (coverage < 0.5) discard;
+          gl_FragColor = vec4(col, 1.0);
+        } else {
+          if (coverage >= 0.5) discard;
+          gl_FragColor = vec4(col * coverage, coverage);
+        }
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -1719,6 +1897,27 @@ function GrassBlades({
     return mat;
   });
 
+  const fringeMaterial = useMemo(() => {
+    const fringe = new ShaderMaterial({
+      side: DoubleSide,
+      transparent: true,
+      depthWrite: false,
+      premultipliedAlpha: true,
+      alphaToCoverage: bench,
+      fog: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -0.35,
+      polygonOffsetUnits: -1,
+      vertexShader: material.vertexShader,
+      fragmentShader: material.fragmentShader,
+      uniforms: {
+        ...material.uniforms,
+        uGrassPass: { value: 1 },
+      },
+    });
+    return fringe;
+  }, [bench, material]);
+
   useLayoutEffect(() => {
     /**
      * Scene lights already scale with aperture on the sensor view. Grass is
@@ -1726,59 +1925,67 @@ function GrassBlades({
      * blades sit next to the Lambert meadow in both canvases.
      */
     const exposureSoft = 0.78 + 0.18 * Math.max(0.5, Math.min(1.35, exposure));
-    const viewBias = bench ? 1.02 : 1.08;
+    const viewBias = bench ? 0.98 : 0.96;
     material.uniforms.uGain!.value = exposureSoft * viewBias;
   }, [bench, exposure, material]);
 
-  const grassMesh = useMemo(() => {
+  const grassMeshes = useMemo(() => {
     const geometry = createGrassBladeGeometry();
     const drawCount = bench ? GRASS_DRAW_BENCH : GRASS_DRAW_SENSOR;
-    const seeds = new Float32Array(GRASS_INSTANCE_BUFFER * 4);
-    for (let i = 0; i < GRASS_INSTANCE_BUFFER; i += 1) {
-      seeds[i * 4] = grassHash(i * 5 + 9);
-      seeds[i * 4 + 1] = grassHash(i * 23 + 31);
-      seeds[i * 4 + 2] = grassHash(i * 29 + 37);
-      seeds[i * 4 + 3] = grassHash(i * 59 + 61);
-    }
-    geometry.setAttribute('aBladeSeed', new InstancedBufferAttribute(seeds, 4));
-    const mesh = new InstancedMesh(geometry, material, GRASS_INSTANCE_BUFFER);
-    mesh.count = drawCount;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 2;
-    /** Blades are not solid sun blockers for the lens-flare occlusion ray. */
-    mesh.userData.skipSunOcclusion = true;
-    /**
-     * The constructor already writes an identity per slot. Only the
-     * translation changes, so skip a second 72k matrix copy.
-     */
-    const matrices = mesh.instanceMatrix.array as Float32Array;
-    for (let i = 0; i < GRASS_INSTANCE_BUFFER; i += 1) {
-      const o = i * 16;
-      matrices[o + 12] = (grassHash(i * 3 + 1) - 0.5) * GRASS_PATCH_SIZE;
-      matrices[o + 14] = (grassHash(i * 3 + 2) - 0.5) * GRASS_PATCH_SIZE;
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    return mesh;
-  }, [material, bench]);
+    const makeMesh = (mat: ShaderMaterial, renderOrder: number) => {
+      const mesh = new InstancedMesh(geometry, mat, GRASS_INSTANCE_BUFFER);
+      mesh.count = drawCount;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = renderOrder;
+      /** Blades are not solid sun blockers for the lens-flare occlusion ray. */
+      mesh.userData.skipSunOcclusion = true;
+      const matrices = mesh.instanceMatrix.array as Float32Array;
+      for (let i = 0; i < GRASS_INSTANCE_BUFFER; i += 1) {
+        const o = i * 16;
+        matrices[o] = 1;
+        matrices[o + 5] = 1;
+        matrices[o + 10] = 1;
+        matrices[o + 15] = 1;
+        matrices[o + 12] = grassHash(i * 3 + 1);
+        matrices[o + 14] = grassHash(i * 3 + 2);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      return mesh;
+    };
+
+    const core = makeMesh(material, 2);
+    const fringe = makeMesh(fringeMaterial, 3);
+    fringe.instanceMatrix = core.instanceMatrix;
+    return { core, fringe };
+  }, [material, fringeMaterial, bench]);
 
   const scene = useThree((state) => state.scene);
+  const viewportHeight = useThree((state) => state.size.height * state.viewport.dpr);
+  const grassRadius = grassViewRadiusScene(focalLength, bench);
+  const grassDrawCap = bench ? GRASS_DRAW_BENCH : GRASS_DRAW_SENSOR;
 
   useFrame(() => {
     material.uniforms.uTime!.value = cloudShadowTimeUniform.value;
-    const sun = sunDirectionUniform.value;
-    material.uniforms.uWindDirection!.value = Math.atan2(sun.z, sun.x) + 0.35;
+    material.uniforms.uViewportHeight!.value = Math.max(1, viewportHeight);
+    material.uniforms.uGrassRadius!.value = grassRadius;
+    material.uniforms.uPatchHalf!.value = bench
+      ? grassRadius
+      : GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER;
+    material.uniforms.uWindDirection!.value = thinLensWindHeading();
     const player = material.uniforms.uPlayerXZ!.value as Vector3;
-    player.set(cameraView.barrelFrontX, 0, cameraView.lateralZ);
+    const view = cameraViewRef.current;
+    player.set(view.barrelFrontX, 0, view.lateralZ);
   });
 
   useEffect(() => {
-    const fullDraw = bench ? GRASS_DRAW_BENCH : GRASS_DRAW_SENSOR;
+    const fullDraw = grassDrawCap;
     /**
      * Blade placement lives in the grass shader. The AO normal pass swaps in
      * MeshNormalMaterial and would draw every card in the wrong place.
      */
     const previousBefore = scene.onBeforeRender;
     const previousAfter = scene.onAfterRender;
+    const meshes = [grassMeshes.core, grassMeshes.fringe];
     scene.onBeforeRender = function onBeforeRender(renderer, renderedScene, camera, geometry, mat, group) {
       previousBefore.call(scene, renderer, renderedScene, camera, geometry, mat, group);
       const override = renderedScene.overrideMaterial;
@@ -1789,27 +1996,37 @@ function GrassBlades({
        * the blades, so both have to step aside for this pass only.
        */
       (override as Material & { fog: boolean }).fog = false;
-      grassMesh.userData.thinLensFullCount = grassMesh.count;
-      grassMesh.count = 0;
+      for (const mesh of meshes) {
+        mesh.userData.thinLensFullCount = mesh.count;
+        mesh.count = 0;
+      }
     };
     scene.onAfterRender = function onAfterRender(renderer, renderedScene, camera, geometry, mat, group) {
-      if (renderedScene.overrideMaterial && grassMesh.count === 0) {
-        const full = grassMesh.userData.thinLensFullCount;
-        grassMesh.count = typeof full === 'number' ? full : fullDraw;
+      if (renderedScene.overrideMaterial) {
+        for (const mesh of meshes) {
+          if (mesh.count !== 0) continue;
+          const full = mesh.userData.thinLensFullCount;
+          mesh.count = typeof full === 'number' ? full : fullDraw;
+        }
       }
       previousAfter.call(scene, renderer, renderedScene, camera, geometry, mat, group);
     };
     return () => {
       scene.onBeforeRender = previousBefore;
       scene.onAfterRender = previousAfter;
-      grassMesh.count = fullDraw;
+      for (const mesh of meshes) mesh.count = fullDraw;
     };
-  }, [grassMesh, scene, bench]);
+  }, [grassMeshes, scene, grassDrawCap]);
 
   return (
-    <primitive
-      object={grassMesh}
-    />
+    <>
+      <primitive
+        object={grassMeshes.core}
+      />
+      <primitive
+        object={grassMeshes.fringe}
+      />
+    </>
   );
 }
 
@@ -2000,13 +2217,9 @@ function skyDomeFragmentShader(bench: boolean): string {
 
         float mu = max(dot(d, sun), 0.0);
         vec3 sunWarm = mix(vec3(1.0, 0.78, 0.48), vec3(1.0, 0.98, 0.94), day);
-        float diskW = max(fwidth(mu) * 6.0, 0.00018);
-        float disk = smoothstep(0.99952 - diskW, 0.99952, mu);
-        float glow = pow(mu, 36.0);
-        float sunL = disk * 2.35 + glow * 0.55;
-        col += sunL * sunWarm;
-        float mie = pow(mu, 6.0) * (1.0 - disk);
-        col += mix(vec3(1.0, 0.48, 0.22), vec3(0.62, 0.78, 1.0), day) * mie * 0.22 * lowSky;
+        float diskW = max(fwidth(mu) * 10.0, 0.00022);
+        float disk = smoothstep(0.99948 - diskW, 0.99948, mu);
+        col += disk * 1.22 * sunWarm;
 
         vec4 clouds = thinLensCloudSkyMarch(uCameraPos, d, sun, uTime);
         col = mix(col, clouds.rgb, clouds.a);
@@ -2101,6 +2314,7 @@ function CloudShadowClock() {
     cloudShadowTimeUniform.value = performance.now() * 0.001;
     thinLensSunDirection(0, sunDirectionUniform.value);
     sunDayFactorUniform.value = 1;
+    tickThinLensWind();
   });
   return null;
 }
@@ -2150,6 +2364,7 @@ export default function ThinLensWorld({
         exposure={lightIntensity}
         bench={isBench}
         cameraView={camera}
+        focalLength={focalLength}
       />
       <ForestTrees
         interactiveTrees={trees}

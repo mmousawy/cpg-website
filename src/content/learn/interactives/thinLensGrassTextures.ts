@@ -3,6 +3,7 @@ import {
   DataTexture,
   FloatType,
   LinearFilter,
+  LinearMipmapLinearFilter,
   NearestFilter,
   NoColorSpace,
   RGBAFormat,
@@ -42,8 +43,9 @@ function configureVarietyMap(texture: Texture) {
   texture.colorSpace = NoColorSpace;
   texture.wrapS = ClampToEdgeWrapping;
   texture.wrapT = ClampToEdgeWrapping;
-  texture.minFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
   texture.magFilter = LinearFilter;
+  texture.generateMipmaps = true;
   texture.flipY = false;
   texture.needsUpdate = true;
   return texture;
@@ -53,8 +55,9 @@ function configureNoiseMap(texture: Texture) {
   texture.colorSpace = NoColorSpace;
   texture.wrapS = RepeatWrapping;
   texture.wrapT = RepeatWrapping;
-  texture.minFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
   texture.magFilter = LinearFilter;
+  texture.generateMipmaps = true;
   texture.flipY = false;
   texture.needsUpdate = true;
   return texture;

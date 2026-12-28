@@ -97,7 +97,7 @@ export default function ThinLensRaysWebGLInteractive() {
     setFocalLength,
     nudgeFocalLength,
   } = useAnimatedFocalLength(FOCAL_LENGTH_LIMITS.min);
-  const { focusMeters, setFocusMeters } = useAnimatedFocusMeters(
+  const { focusMeters, focusSettled, setFocusMeters } = useAnimatedFocusMeters(
     FOCUS_METERS_DEFAULT,
     focalLength,
   );
@@ -274,6 +274,7 @@ export default function ThinLensRaysWebGLInteractive() {
         onFocalLengthChange={setFocalLength}
         onFocalLengthNudge={nudgeFocalLength}
         focusMeters={focusMeters}
+        focusSettled={focusSettled}
         onFocusMetersChange={setFocusMeters}
         walkColliders={walkColliders}
       />

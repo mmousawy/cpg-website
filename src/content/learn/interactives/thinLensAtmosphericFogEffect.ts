@@ -4,8 +4,8 @@ import { createEffectComponent } from '@react-three/postprocessing';
 import { BlendFunction, Effect, EffectAttribute } from 'postprocessing';
 import { Color, Uniform } from 'three';
 
-/** Closer to the sky dome horizon tint than the old flat grey-blue. */
-export const THIN_LENS_FOG_COLOR = new Color('#9cb4c8');
+/** Cool slate haze — darker than the pale horizon so far ridges keep their tone. */
+export const THIN_LENS_FOG_COLOR = new Color('#6a8193');
 
 /**
  * Full fog through backdrop hills (~8.4k); only the sky sphere (~14k) drops out.
@@ -14,10 +14,13 @@ export const FOG_SKY_MASK_START = 12_400;
 export const FOG_SKY_MASK_END = 13_600;
 
 /** Scene units are large; bench ortho sees farther backdrop. */
-export const THIN_LENS_FOG_DENSITY_BENCH = 0.00036;
+export const THIN_LENS_FOG_DENSITY_BENCH = 0.00022;
 
 /** Live view — lighter haze; DoF carries near separation. */
-export const THIN_LENS_FOG_DENSITY_SENSOR = 0.00026;
+export const THIN_LENS_FOG_DENSITY_SENSOR = 0.00015;
+
+/** Keep distant silhouettes readable instead of washing them to fog color. */
+export const THIN_LENS_FOG_MAX = 0.56;
 
 export function thinLensFogDensity(bench: boolean): number {
   return bench ? THIN_LENS_FOG_DENSITY_BENCH : THIN_LENS_FOG_DENSITY_SENSOR;
@@ -33,7 +36,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
   float viewZ = getViewZ(depth);
   float eyeDist = max(-viewZ, 0.0);
   float fogFactor = 1.0 - exp(-fogDensity * fogDensity * eyeDist * eyeDist);
-  fogFactor = clamp(fogFactor, 0.0, 0.82);
+  fogFactor = clamp(fogFactor, 0.0, ${THIN_LENS_FOG_MAX.toFixed(2)});
   float skyMask = smoothstep(fogSkyMaskStart, fogSkyMaskEnd, eyeDist);
   fogFactor *= (1.0 - skyMask);
   vec3 col = mix(inputColor.rgb, fogColor, fogFactor);

@@ -10,6 +10,7 @@ import sharp from 'sharp';
 
 import {
   GRASS_MAP_SIZE,
+  GRASS_NOISE_MAP_SIZE,
   bakeGrassBladeVarietyRgba,
   bakeGrassHeightRgba,
   bakeGrassNoiseRgba,
@@ -40,7 +41,7 @@ async function main() {
   );
 
   await writePng('grass-variety.png', bakeGrassBladeVarietyRgba(), GRASS_MAP_SIZE);
-  await writePng('grass-noise.png', bakeGrassNoiseRgba(), 256);
+  await writePng('grass-noise.png', bakeGrassNoiseRgba(), GRASS_NOISE_MAP_SIZE);
 
   const files = ['grass-height.bin', 'grass-variety.png', 'grass-noise.png'];
   for (const file of files) {

@@ -1,11 +1,9 @@
 'use client';
 
-import { createEffectComponent, LensFlareEffect } from '@react-three/postprocessing';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useMemo, useRef } from 'react';
+import { useRef } from 'react';
 import { BlendFunction } from 'postprocessing';
 import {
-  Color,
   InstancedMesh,
   Mesh,
   PerspectiveCamera,
@@ -18,41 +16,11 @@ import {
 
 import { sunDirectionUniform } from './thinLensCloudShadows';
 import { GROUND_Y } from './thinLensSceneShared';
-import { thinLensProceduralLensFlareState } from './thinLensSunFlareEffect';
+import {
+  ThinLensShadertoyLensFlare,
+  thinLensProceduralLensFlareState,
+} from './thinLensSunFlareEffect';
 import { terrainOffsetY } from './thinLensTerrain';
-
-const LENS_FLARE_LUMA_GHOSTS =
-  'float tlGhosts = ((f1+f2+f4+f5+f6)+(f1+f22+f42+f52+f62)+(f1+f23+f43+f53+f63))/3.0; c += vec3(tlGhosts);';
-
-function patchLensFlareShader(source: string): string {
-  const patched = source.replace(
-    /c\.r\s*\+=\s*f1\+f2\+f4\+f5\+f6;\s*c\.g\s*\+=\s*f1\+f22\+f42\+f52\+f62;\s*c\.b\s*\+=\s*f1\+f23\+f43\+f53\+f63;/,
-    LENS_FLARE_LUMA_GHOSTS,
-  );
-  if (patched === source || patched.includes('c.r+=f1+f2+f4+f5+f6')) {
-    throw new Error('LensFlare shader chroma ghosts were not patched');
-  }
-  return patched;
-}
-
-/**
- * Stock pmndrs LensFlare, with the RGB-split iris ghosts collapsed to luma.
- * Those offsets otherwise draw a cyan/magenta/yellow rim on the sun disk.
- */
-class ThinLensStdLensFlareEffect extends LensFlareEffect {
-  constructor(options: ConstructorParameters<typeof LensFlareEffect>[0] = {}) {
-    super(options);
-    this.setFragmentShader(patchLensFlareShader(this.getFragmentShader()));
-  }
-}
-
-const ThinLensComposerLensFlareEffect = createEffectComponent(ThinLensStdLensFlareEffect);
-
-/**
- * Display-referred gain after ACES. Stock Color(20,20,20) is scaled by 20/256
- * in the shader. Near-neutral gain with a touch of warmth.
- */
-const LENS_FLARE_COLOR_GAIN = new Color(20, 19, 16);
 
 const _sunDir = new Vector3();
 const _sunPoint = new Vector3();
@@ -302,12 +270,12 @@ export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps)
         const u01 = _projected.x * 0.5 + 0.5;
         const v01 = 1 - (_projected.y * 0.5 + 0.5);
         const inset = Math.min(u01, 1 - u01, v01, 1 - v01);
-        const edgeFade = smoothstep(-0.22, 0.14, inset);
+        const edgeFade = smoothstep(-0.38, 0.1, inset);
 
         target =
           aimFade *
           edgeFade *
-          (0.62 + peakFactor * 0.38);
+          (0.72 + peakFactor * 0.28);
       } else {
         cachedOcclusionRef.current = 1;
       }
@@ -328,59 +296,14 @@ export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps)
 }
 
 /**
- * pmndrs LensFlare for the sensor composer. The stock `<LensFlare />` wrapper
- * raycasts the sky dome and treats it as a blocker, so this drives NDC position
- * and occlusion from {@link ThinLensLensFlareDrive} instead.
- *
- * The library shader already outputs `flare + input`. Keep `NORMAL` blend so
- * the scene is not added twice. Library `opacity` 0 is fully visible.
- * This pass runs after ACES so the ghosts stay visible on the mapped image.
+ * Shadertoy 4sX3Rs overlay for the sensor composer. Sun NDC and occlusion
+ * come from {@link ThinLensLensFlareDrive}. The effect adds onto the ACES
+ * image; keep `NORMAL` blend so the scene is not added twice.
  */
 export function ThinLensComposerLensFlare() {
-  const effectRef = useRef<ThinLensStdLensFlareEffect>(null);
-  const { size } = useThree();
-  const colorGain = useMemo(() => LENS_FLARE_COLOR_GAIN.clone(), []);
-  /**
-   * R3F reconstructs the effect whenever `args` identity changes. Looking
-   * around re-renders the sensor canvas, so a fresh array would dispose and
-   * recompile the flare shader every mouse move.
-   */
-  const args = useMemo(
-    () => [{
-      animated: false,
-      secondaryGhosts: false,
-      aditionalStreaks: false,
-      starBurst: false,
-      // flareSpeed > 0 tints the starburst with a rainbow spectrum.
-      flareSpeed: 0,
-      starPoints: 6,
-      flareSize: 0.009,
-      glareSize: 0.15,
-      haloScale: 0.38,
-      ghostScale: 0.42,
-      colorGain,
-    }] as [ConstructorParameters<typeof ThinLensStdLensFlareEffect>[0]],
-    [colorGain],
-  );
-
-  useFrame(() => {
-    const effect = effectRef.current;
-    if (!effect) return;
-
-    const flare = thinLensProceduralLensFlareState;
-    effect.lensPosition.set(flare.lensNdc.x, flare.lensNdc.y, 0);
-    effect.screenRes.set(size.width, size.height);
-
-    const visibility = flare.flareStrength * flare.flareSunOcclusion * flare.flareApertureGain;
-    effect.opacity = 1 - Math.min(1, Math.max(0, visibility));
-    effect.enabled = visibility > 0.001;
-  }, 1);
-
   return (
-    <ThinLensComposerLensFlareEffect
-      ref={effectRef}
+    <ThinLensShadertoyLensFlare
       blendFunction={BlendFunction.NORMAL}
-      args={args}
     />
   );
 }

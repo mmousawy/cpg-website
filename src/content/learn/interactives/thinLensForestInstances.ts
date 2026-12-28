@@ -4,11 +4,14 @@ import {
   Mesh,
   Quaternion,
   Vector3,
+  type BufferGeometry,
   type Material,
   type Object3D,
 } from 'three';
 
 import { applyCloudShadows } from './thinLensCloudShadows';
+import { isSwayingForestTree } from './thinLensTreeModels';
+import { applyTreeWind, bakeTreeHeightAttribute } from './thinLensTreeWind';
 
 export type ForestPrototypePart = {
   geometry: Mesh['geometry'];
@@ -29,12 +32,15 @@ const _scale = new Vector3();
 const _foot = new Matrix4();
 const _up = new Vector3(0, 1, 0);
 
-function prepareMaterial(material: Material | Material[]): Material | Material[] {
-  if (Array.isArray(material)) {
-    for (const entry of material) applyCloudShadows(entry);
-    return material;
+function prepareMaterial(
+  material: Material | Material[],
+  sway: boolean,
+): Material | Material[] {
+  const entries = Array.isArray(material) ? material : [material];
+  for (const entry of entries) {
+    applyCloudShadows(entry);
+    if (sway) applyTreeWind(entry);
   }
-  applyCloudShadows(material);
   return material;
 }
 
@@ -47,21 +53,31 @@ export function getForestPrototype(url: string, scene: Object3D): ForestPrototyp
   const box = new Box3().setFromObject(scene);
   const size = new Vector3();
   box.getSize(size);
+  const nativeHeight = Math.max(size.y, 1e-3);
+  const sway = isSwayingForestTree(url);
 
   const parts: ForestPrototypePart[] = [];
   scene.traverse((obj) => {
     const mesh = obj as Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
+    if (sway) {
+      bakeTreeHeightAttribute(
+        mesh.geometry as BufferGeometry,
+        mesh.matrixWorld,
+        box.min.y,
+        nativeHeight,
+      );
+    }
     parts.push({
       geometry: mesh.geometry,
-      material: prepareMaterial(mesh.material),
+      material: prepareMaterial(mesh.material, sway),
       localMatrix: mesh.matrixWorld.clone(),
     });
   });
 
   const prototype: ForestPrototype = {
     parts,
-    nativeHeight: Math.max(size.y, 1e-3),
+    nativeHeight,
     footY: box.min.y,
   };
   prototypeCache.set(url, prototype);

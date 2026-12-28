@@ -17,10 +17,15 @@ import {
   CAMERA_HOVER_MIN,
   CAMERA_PITCH_MAX,
   CAMERA_PITCH_MIN,
+  APERTURE_F_STOPS,
   FOCAL_LENGTH_LIMITS,
+  FOCUS_SLIDER_INFINITY_T,
   WORLD_UNITS_PER_METER,
   clamp,
   clampCameraPivot,
+  focusSliderTFromMeters,
+  metersFromFocusSliderT,
+  minFocusMeters,
 } from './thinLensSceneShared';
 import {
   FIELD_CAMERA_PLAYER_RADIUS,
@@ -54,6 +59,12 @@ const STICK_RADIUS_PX = 52;
  */
 const ZOOM_WHEEL_STEPS_PER_DELTA = 0.008;
 const ZOOM_WHEEL_MAX_STEPS = 1.25;
+/** Vertical drag (px) per full f-stop step on the exposure ladder. */
+const APERTURE_DRAG_PX_PER_STOP = 36;
+/** Vertical drag (px) across the finite focus slider range (before ∞). */
+const FOCUS_DRAG_PX_FOR_FULL_TRAVEL = 240;
+/** Right click without this much movement recenters auto-focus instead of dragging. */
+const RIGHT_CLICK_FOCUS_TAP_PX = 8;
 
 function lookSensitivityForFocalLength(focalLength: number) {
   const ref = FOCAL_LENGTH_LIMITS.min;
@@ -110,6 +121,14 @@ function isEditableTarget(target: EventTarget | null) {
   return target.isContentEditable;
 }
 
+function eventTargetInSurface(
+  surface: HTMLElement | null,
+  target: EventTarget | null,
+) {
+  if (!surface || !(target instanceof Node)) return false;
+  return surface.contains(target);
+}
+
 export type FieldCameraStickVisual = {
   originX: number;
   originY: number;
@@ -132,6 +151,12 @@ export type UseFieldCameraLocomotionArgs = {
   onCameraAimChange: (yaw: number, pitch: number) => void;
   onCameraHoverChange: (hoverY: number) => void;
   onFocalLengthNudge: (deltaMm: number) => void;
+  apertureIndex: number;
+  onApertureIndexChange: (index: number) => void;
+  focusMeters: number | null;
+  onFocusMetersChange: (meters: number | null) => void;
+  /** Center crosshair auto-focus (short right click when manual drag did not move). */
+  onCenterAutoFocus?: () => void;
   /** Left click while pointer-locked (shutter). */
   onShutter?: () => void;
 };
@@ -150,6 +175,11 @@ export function useFieldCameraLocomotion({
   onCameraAimChange,
   onCameraHoverChange,
   onFocalLengthNudge,
+  apertureIndex,
+  onApertureIndexChange,
+  focusMeters,
+  onFocusMetersChange,
+  onCenterAutoFocus,
   onShutter,
 }: UseFieldCameraLocomotionArgs) {
   const [stickVisual, setStickVisual] = useState<FieldCameraStickVisual>(null);
@@ -196,6 +226,16 @@ export function useFieldCameraLocomotion({
   onPivotMoveRef.current = onCameraPivotMove;
   const onZoomNudgeRef = useRef(onFocalLengthNudge);
   onZoomNudgeRef.current = onFocalLengthNudge;
+  const apertureIndexRef = useRef(apertureIndex);
+  apertureIndexRef.current = apertureIndex;
+  const onApertureIndexChangeRef = useRef(onApertureIndexChange);
+  onApertureIndexChangeRef.current = onApertureIndexChange;
+  const focusMetersRef = useRef(focusMeters);
+  focusMetersRef.current = focusMeters;
+  const onFocusMetersChangeRef = useRef(onFocusMetersChange);
+  onFocusMetersChangeRef.current = onFocusMetersChange;
+  const onCenterAutoFocusRef = useRef(onCenterAutoFocus);
+  onCenterAutoFocusRef.current = onCenterAutoFocus;
   const onShutterRef = useRef(onShutter);
   onShutterRef.current = onShutter;
 
@@ -237,6 +277,19 @@ export function useFieldCameraLocomotion({
     lastX: number;
     lastY: number;
   } | null>(null);
+  const apertureDragRef = useRef({
+    active: false,
+    /** Signed pixels not yet converted to a stop step. */
+    accum: 0,
+    lastClientY: 0,
+  });
+  const focusDragRef = useRef({
+    active: false,
+    startSliderT: 0,
+    startClientY: 0,
+    totalMovement: 0,
+    lockedMovementAccum: 0,
+  });
 
   const applyLookDelta = useCallback((dx: number, dy: number) => {
     const pose = poseRef.current;
@@ -261,6 +314,77 @@ export function useFieldCameraLocomotion({
       ZOOM_WHEEL_MAX_STEPS,
     );
     onZoomNudgeRef.current(notches * stepMm);
+  }, []);
+
+  const applyApertureDragDelta = useCallback((deltaY: number) => {
+    if (deltaY === 0) return;
+    const drag = apertureDragRef.current;
+    drag.accum += deltaY;
+    const maxIndex = APERTURE_F_STOPS.length - 1;
+    while (drag.accum >= APERTURE_DRAG_PX_PER_STOP) {
+      drag.accum -= APERTURE_DRAG_PX_PER_STOP;
+      const next = Math.min(maxIndex, apertureIndexRef.current + 1);
+      if (next !== apertureIndexRef.current) {
+        apertureIndexRef.current = next;
+        onApertureIndexChangeRef.current(next);
+      }
+    }
+    while (drag.accum <= -APERTURE_DRAG_PX_PER_STOP) {
+      drag.accum += APERTURE_DRAG_PX_PER_STOP;
+      const next = Math.max(0, apertureIndexRef.current - 1);
+      if (next !== apertureIndexRef.current) {
+        apertureIndexRef.current = next;
+        onApertureIndexChangeRef.current(next);
+      }
+    }
+  }, []);
+
+  const beginApertureDrag = useCallback((clientY: number) => {
+    apertureDragRef.current = {
+      active: true,
+      accum: 0,
+      lastClientY: clientY,
+    };
+  }, []);
+
+  const endApertureDrag = useCallback(() => {
+    if (!apertureDragRef.current.active) return;
+    apertureDragRef.current = {
+      active: false,
+      accum: 0,
+      lastClientY: 0,
+    };
+  }, []);
+
+  const beginFocusDrag = useCallback((clientY: number) => {
+    const minM = minFocusMeters(poseRef.current.focalLength);
+    const startSliderT = focusSliderTFromMeters(focusMetersRef.current, minM);
+    focusDragRef.current = {
+      active: true,
+      startSliderT,
+      startClientY: clientY,
+      totalMovement: 0,
+      lockedMovementAccum: 0,
+    };
+  }, []);
+
+  const applyFocusDragOffset = useCallback((totalDy: number) => {
+    const minM = minFocusMeters(poseRef.current.focalLength);
+    const drag = focusDragRef.current;
+    const deltaT = (totalDy / FOCUS_DRAG_PX_FOR_FULL_TRAVEL) * FOCUS_SLIDER_INFINITY_T;
+    const nextT = clamp(drag.startSliderT + deltaT, 0, 1);
+    onFocusMetersChangeRef.current(metersFromFocusSliderT(nextT, minM));
+  }, []);
+
+  const endFocusDrag = useCallback(() => {
+    if (!focusDragRef.current.active) return;
+    focusDragRef.current = {
+      active: false,
+      startSliderT: 0,
+      startClientY: 0,
+      totalMovement: 0,
+      lockedMovementAccum: 0,
+    };
   }, []);
 
   const applyPivotMove = useCallback((
@@ -292,6 +416,12 @@ export function useFieldCameraLocomotion({
       stanceTweenRef.current = null;
       stickRef.current = { active: false, x: 0, y: 0, pointerId: -1 };
       lookRef.current = null;
+      apertureDragRef.current = {
+        active: false,
+        accum: 0,
+        lastClientY: 0,
+      };
+      endFocusDrag();
       setStickVisual(null);
       if (typeof document !== 'undefined' && document.pointerLockElement) {
         document.exitPointerLock();
@@ -348,6 +478,8 @@ export function useFieldCameraLocomotion({
       keysRef.current = emptyKeys();
       verticalVelocityRef.current = 0;
       stanceTweenRef.current = null;
+      endApertureDrag();
+      endFocusDrag();
     };
 
     const onPointerLockChange = () => {
@@ -356,9 +488,46 @@ export function useFieldCameraLocomotion({
       setPointerLocked(locked);
     };
 
-    const onLockedMouseMove = (event: MouseEvent) => {
+    const onDocumentMouseMove = (event: MouseEvent) => {
       const el = surfaceRef.current;
-      if (!el || document.pointerLockElement !== el) return;
+      const locked = Boolean(el && document.pointerLockElement === el);
+      const middleHeld = (event.buttons & 4) !== 0;
+      const rightHeld = (event.buttons & 2) !== 0;
+      const apertureDrag = apertureDragRef.current;
+      const focusDrag = focusDragRef.current;
+
+      if (focusDrag.active && rightHeld) {
+        if (locked) {
+          focusDrag.lockedMovementAccum += event.movementY;
+          applyFocusDragOffset(focusDrag.lockedMovementAccum);
+        } else {
+          const totalDy = event.clientY - focusDrag.startClientY;
+          focusDrag.totalMovement = Math.max(focusDrag.totalMovement, Math.abs(totalDy));
+          applyFocusDragOffset(totalDy);
+        }
+        return;
+      }
+
+      if (focusDrag.active && !rightHeld) {
+        endFocusDrag();
+      }
+
+      if (apertureDrag.active && middleHeld) {
+        if (locked) {
+          applyApertureDragDelta(event.movementY);
+        } else {
+          const dy = event.clientY - apertureDrag.lastClientY;
+          apertureDrag.lastClientY = event.clientY;
+          applyApertureDragDelta(dy);
+        }
+        return;
+      }
+
+      if (apertureDrag.active && !middleHeld) {
+        endApertureDrag();
+      }
+
+      if (!el || !locked) return;
       applyLookDelta(event.movementX, event.movementY);
     };
 
@@ -371,30 +540,96 @@ export function useFieldCameraLocomotion({
 
     const onContextMenu = (event: MouseEvent) => {
       const el = surfaceRef.current;
-      if (!el || document.pointerLockElement !== el) return;
+      if (!eventTargetInSurface(el, event.target)) return;
       event.preventDefault();
+    };
+
+    const onAuxClick = (event: MouseEvent) => {
+      const el = surfaceRef.current;
+      if (!eventTargetInSurface(el, event.target)) return;
+      if (event.button === 1) event.preventDefault();
+    };
+
+    // Capture before the browser’s middle-click autoscroll (esp. on Windows).
+    const onMiddleMouseDown = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      const el = surfaceRef.current;
+      if (!eventTargetInSurface(el, event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      beginApertureDrag(event.clientY);
+    };
+
+    const onMiddleMouseUp = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      endApertureDrag();
+    };
+
+    const onRightMouseDown = (event: MouseEvent) => {
+      if (event.button !== 2) return;
+      const el = surfaceRef.current;
+      if (!eventTargetInSurface(el, event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      beginFocusDrag(event.clientY);
+    };
+
+    const onRightMouseUp = (event: MouseEvent) => {
+      if (event.button !== 2) return;
+      const drag = focusDragRef.current;
+      if (drag.active) {
+        const moved = Math.max(
+          drag.totalMovement,
+          Math.abs(drag.lockedMovementAccum),
+        );
+        endFocusDrag();
+        if (moved < RIGHT_CLICK_FOCUS_TAP_PX) {
+          onCenterAutoFocusRef.current?.();
+        }
+      }
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     document.addEventListener('pointerlockchange', onPointerLockChange);
-    document.addEventListener('mousemove', onLockedMouseMove);
+    document.addEventListener('mousemove', onDocumentMouseMove);
     document.addEventListener('wheel', onLockedWheel, { passive: false });
     document.addEventListener('contextmenu', onContextMenu, true);
+    document.addEventListener('auxclick', onAuxClick, true);
+    document.addEventListener('mousedown', onMiddleMouseDown, true);
+    document.addEventListener('mousedown', onRightMouseDown, true);
+    document.addEventListener('mouseup', onMiddleMouseUp);
+    document.addEventListener('mouseup', onRightMouseUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
-      document.removeEventListener('mousemove', onLockedMouseMove);
+      document.removeEventListener('mousemove', onDocumentMouseMove);
       document.removeEventListener('wheel', onLockedWheel);
       document.removeEventListener('contextmenu', onContextMenu, true);
+      document.removeEventListener('auxclick', onAuxClick, true);
+      document.removeEventListener('mousedown', onMiddleMouseDown, true);
+      document.removeEventListener('mousedown', onRightMouseDown, true);
+      document.removeEventListener('mouseup', onMiddleMouseUp);
+      document.removeEventListener('mouseup', onRightMouseUp);
       if (document.pointerLockElement) {
         document.exitPointerLock();
       }
     };
-  }, [applyLookDelta, applyZoomDelta, enabled, surfaceRef]);
+  }, [
+    applyApertureDragDelta,
+    applyFocusDragOffset,
+    applyLookDelta,
+    applyZoomDelta,
+    beginApertureDrag,
+    beginFocusDrag,
+    enabled,
+    endApertureDrag,
+    endFocusDrag,
+    surfaceRef,
+  ]);
 
   useEffect(() => {
     if (!enabled) return;

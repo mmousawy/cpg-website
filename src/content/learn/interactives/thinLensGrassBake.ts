@@ -32,6 +32,45 @@ function grassTexHash(x: number, y: number): number {
   return n - Math.floor(n);
 }
 
+function wrapIndex(i: number, period: number) {
+  return ((i % period) + period) % period;
+}
+
+/** Smooth tiling value noise on a wrapping integer lattice. */
+function tilingValueNoise(u: number, v: number, period: number, seed: number) {
+  const x = u * period;
+  const z = v * period;
+  const x0 = Math.floor(x);
+  const z0 = Math.floor(z);
+  const fx = x - x0;
+  const fz = z - z0;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const ix0 = wrapIndex(x0, period);
+  const iz0 = wrapIndex(z0, period);
+  const ix1 = wrapIndex(x0 + 1, period);
+  const iz1 = wrapIndex(z0 + 1, period);
+  const a = grassTexHash(ix0 + seed * 17.1, iz0 - seed * 9.3);
+  const b = grassTexHash(ix1 + seed * 17.1, iz0 - seed * 9.3);
+  const c = grassTexHash(ix0 + seed * 17.1, iz1 - seed * 9.3);
+  const d = grassTexHash(ix1 + seed * 17.1, iz1 - seed * 9.3);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function tilingFbm(u: number, v: number, basePeriod: number, seed: number, octaves: number) {
+  let amp = 1;
+  let period = basePeriod;
+  let sum = 0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i += 1) {
+    sum += amp * tilingValueNoise(u, v, period, seed + i * 3.7);
+    norm += amp;
+    amp *= 0.5;
+    period *= 2;
+  }
+  return sum / Math.max(norm, 1e-6);
+}
+
 export function grassMapX(i: number, size = GRASS_MAP_SIZE) {
   return -GRASS_FIELD_HALF + (i / (size - 1)) * GRASS_FIELD_SIZE;
 }
@@ -130,7 +169,7 @@ export function bakeGrassBladeVarietyRgba(): Uint8Array {
   return data;
 }
 
-/** Tiling noise for wind, clump mask, and blade height variation. */
+/** Smooth tiling fBm for wind, clump mask, and blade height variation. */
 export function bakeGrassNoiseRgba(): Uint8Array {
   const size = GRASS_NOISE_MAP_SIZE;
   const data = new Uint8Array(size * size * 4);
@@ -138,13 +177,13 @@ export function bakeGrassNoiseRgba(): Uint8Array {
     for (let i = 0; i < size; i += 1) {
       const u = i / size;
       const v = j / size;
-      const r = grassTexHash(u * 41.2, v * 19.7);
-      const g = grassTexHash(u * 23.1 + 4.2, v * 31.5 - 1.1);
-      const b = grassTexHash(u * 11.7 - 2.8, v * 7.3 + 9.4);
+      const r = tilingFbm(u, v, 8, 1.2, 5);
+      const g = tilingFbm(u + 0.37, v - 0.19, 8, 4.8, 5);
+      const b = tilingFbm(u - 0.23, v + 0.41, 8, 8.1, 4);
       const idx = (j * size + i) * 4;
-      data[idx] = Math.round(r * 255);
-      data[idx + 1] = Math.round(g * 255);
-      data[idx + 2] = Math.round(b * 255);
+      data[idx] = Math.round(Math.min(255, Math.max(0, r * 255)));
+      data[idx + 1] = Math.round(Math.min(255, Math.max(0, g * 255)));
+      data[idx + 2] = Math.round(Math.min(255, Math.max(0, b * 255)));
       data[idx + 3] = 255;
     }
   }

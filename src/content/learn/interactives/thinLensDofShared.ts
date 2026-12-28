@@ -23,6 +23,13 @@ export const SENSOR_FOCUS_INF_METERS = 1e6;
 export const SENSOR_BOKEH_CAP_PX = 32;
 
 /**
+ * Far coverage reaches 1 at this disc radius (px). Stock composite/mask
+ * saturate at ~1 px because they clamp `coc * bokehScale`; this knee keeps
+ * far blur fading in while radius still grows with CoC.
+ */
+export const DOF_COVERAGE_FULL_PX = 6;
+
+/**
  * Soft ceiling on CoC buffer magnitude. Keep at 1 so thin-lens growth with
  * distance is not flattened — physical CoC already asymptotes as s→∞.
  * Stability comes from gather UV clamp / soft fill, not this cap.
@@ -36,8 +43,14 @@ export const DOF_SHARP_COC_MM = FOCUS_BAND_COC_MM;
 
 /** Fully sharp within this axial distance of focus (metres). */
 export const DOF_FOCUS_PLANE_DEADBAND_M = 0.38;
-/** Additional metres beyond deadband where CoC eases in (avoids thin DOF lines on the lawn). */
+/** Additional metres beyond deadband where near CoC eases in (avoids thin DOF lines on the lawn). */
 export const DOF_FOCUS_PLANE_RAMP_M = 1.15;
+/**
+ * Far CoC/radius eases over a longer axial span so background discs grow with
+ * defocus instead of jumping to the far-field radius just past the near ramp.
+ * Distant background beyond this span still reaches the previous far blur.
+ */
+export const DOF_FOCUS_PLANE_FAR_RAMP_M = 16.0;
 
 /**
  * Subject distance contract for the live sensor (postprocessing 6.39):
@@ -190,4 +203,29 @@ export function expectedDofBufferMagnitude(params: {
     cocDiameterMm: cocMm,
     cocSoftMm: params.cocSoftMm,
   });
+}
+
+/**
+ * Far-field composite coverage from CoC magnitude and bokeh scale.
+ * `smoothstep(0, coverageFullPx, cocMagnitude * bokehScale)`.
+ */
+export function thinLensFarDofCoverage(params: {
+  cocMagnitude: number;
+  bokehScale?: number;
+  coverageFullPx?: number;
+}): number {
+  const radiusPx =
+    Math.max(params.cocMagnitude, 0) *
+    (params.bokehScale ?? SENSOR_BOKEH_CAP_PX);
+  const full = Math.max(params.coverageFullPx ?? DOF_COVERAGE_FULL_PX, 1e-4);
+  const t = Math.min(Math.max(radiusPx / full, 0), 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Linear mask strength so far RGB/alpha saturate at {@link DOF_COVERAGE_FULL_PX}. */
+export function thinLensFarMaskStrength(
+  bokehScale = SENSOR_BOKEH_CAP_PX,
+  coverageFullPx = DOF_COVERAGE_FULL_PX,
+): number {
+  return Math.max(bokehScale, 0) / Math.max(coverageFullPx, 1e-4);
 }

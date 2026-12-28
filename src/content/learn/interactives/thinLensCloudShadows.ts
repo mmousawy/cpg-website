@@ -214,7 +214,8 @@ float thinLensCloudCoverSky(vec3 cameraPos, vec3 dir, float groundY, float time)
 }
 
 /**
- * Sky dome clouds: short view march through the shell + sun-beer (no edge self-shadow).
+ * Sky dome clouds: short view march through the shell + sun-beer, with
+ * powder darkening on thin edges (no silhouette self-shadow outlines).
  */
 vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
   vec3 d = normalize(dir);
@@ -232,6 +233,8 @@ vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
   float span = t1 - t0;
   float stepLen = span * 0.25;
   float sigma = 0.00019;
+  // Stronger powder toward the sun; keep the far-sky gray and silver lobe.
+  float powderAmt = mix(0.28, 0.70, skySunSide);
 
   float transmittance = 1.0;
   vec3 radiance = vec3(0.0);
@@ -250,6 +253,9 @@ vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
     sunAlong += tlSampleCloudAtSky(p + sunD * 920.0, time);
     float sunTrans = exp(-sunAlong * 0.28);
     float sunLight = mix(0.48, 1.0, sunTrans);
+    // Thin samples scatter little light in; cores stay near full brightness.
+    float powder = 1.0 - exp(-dens * 4.6);
+    sunLight *= mix(1.0, powder, powderAmt);
 
     vec3 shellN = normalize(p - planetC);
     float hemi = mix(0.78, 1.0, pow(max(dot(shellN, sunD), 0.0), 0.28));
@@ -263,13 +269,14 @@ vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
     transmittance *= exp(-od);
   }
 
-  float alpha = 1.0 - transmittance;
-  alpha *= smoothstep(0.03, 0.22, peakDens);
+  float fade = smoothstep(0.03, 0.22, peakDens);
+  float alpha = (1.0 - transmittance) * fade;
+  radiance *= fade;
   alpha = clamp(alpha, 0.0, 0.94);
   if (alpha < 0.01) return vec4(0.0);
 
-  vec3 albedo = radiance / max(alpha, 0.05);
-  float silver = pow(max(cosViewSun, 0.0), 5.0) * alpha * 0.16;
+  vec3 albedo = radiance / max(alpha, 1e-4);
+  float silver = pow(max(cosViewSun, 0.0), 5.0) * alpha * fade * 0.12;
   albedo = min(albedo + vec3(silver), vec3(1.22));
   float lum = dot(albedo, vec3(0.299, 0.587, 0.114));
   albedo = mix(vec3(lum) * vec3(0.9, 0.92, 0.95), albedo, mix(0.58, 1.0, skySunSide));

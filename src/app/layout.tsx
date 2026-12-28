@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono } from 'next/font/google';
+import { Geist, Geist_Mono, Roboto } from 'next/font/google';
 import localFont from 'next/font/local';
 import { Suspense } from 'react';
 
@@ -28,6 +28,14 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: '--font-geist-mono',
   subsets: ['latin'],
+  display: 'swap',
+  preload: false,
+});
+
+const roboto = Roboto({
+  variable: '--font-roboto',
+  subsets: ['latin'],
+  weight: ['400', '500'],
   display: 'swap',
   preload: false,
 });
@@ -117,7 +125,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${cheriaHeading.variable} h-full overflow-x-clip bg-background font-geist text-foreground antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${cheriaHeading.variable} ${roboto.variable} h-full overflow-x-clip bg-background font-geist text-foreground antialiased`}
       >
         <DocumentBootScripts />
         <JsonLd
