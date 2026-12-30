@@ -10,6 +10,8 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 
+import { isPhotoSwipeOpen } from '@/utils/photoswipe';
+
 import {
   CAMERA_HOVER_CROUCH,
   CAMERA_HOVER_DEFAULT,
@@ -32,7 +34,13 @@ import {
   resolveFieldCameraXZ,
   type FieldCameraCollider,
 } from './fieldCameraCollision';
+import {
+  FIELD_ISO_STOPS,
+  FIELD_SHUTTER_LABELS,
+} from './fieldCameraExposure';
 import { focalLengthZoomStepMm } from './useAnimatedFocalLength';
+
+export type FieldCameraExposureAdjustMode = 'shutter' | 'aperture' | 'iso' | null;
 
 const LOOK_SENSITIVITY = 0.0024;
 /**
@@ -63,8 +71,10 @@ const ZOOM_WHEEL_MAX_STEPS = 1.25;
 const APERTURE_DRAG_PX_PER_STOP = 36;
 /** Vertical drag (px) across the finite focus slider range (before ∞). */
 const FOCUS_DRAG_PX_FOR_FULL_TRAVEL = 240;
-/** Right click without this much movement recenters auto-focus instead of dragging. */
-const RIGHT_CLICK_FOCUS_TAP_PX = 8;
+/** Left click without this much movement recenters auto-focus instead of dragging. */
+const LEFT_CLICK_FOCUS_TAP_PX = 8;
+/** Min ms between exposure index steps (blocks multi-fire per wheel notch). */
+const EXPOSURE_WHEEL_STEP_GAP_MS = 140;
 
 function lookSensitivityForFocalLength(focalLength: number) {
   const ref = FOCAL_LENGTH_LIMITS.min;
@@ -153,11 +163,15 @@ export type UseFieldCameraLocomotionArgs = {
   onFocalLengthNudge: (deltaMm: number) => void;
   apertureIndex: number;
   onApertureIndexChange: (index: number) => void;
+  shutterIndex: number;
+  onShutterIndexChange: (index: number) => void;
+  isoIndex: number;
+  onIsoIndexChange: (index: number) => void;
   focusMeters: number | null;
   onFocusMetersChange: (meters: number | null) => void;
-  /** Center crosshair auto-focus (short right click when manual drag did not move). */
+  /** Center crosshair auto-focus (short left click when manual drag did not move). */
   onCenterAutoFocus?: () => void;
-  /** Left click while pointer-locked (shutter). */
+  /** Right click while pointer-locked (shutter). */
   onShutter?: () => void;
 };
 
@@ -177,6 +191,10 @@ export function useFieldCameraLocomotion({
   onFocalLengthNudge,
   apertureIndex,
   onApertureIndexChange,
+  shutterIndex,
+  onShutterIndexChange,
+  isoIndex,
+  onIsoIndexChange,
   focusMeters,
   onFocusMetersChange,
   onCenterAutoFocus,
@@ -184,6 +202,7 @@ export function useFieldCameraLocomotion({
 }: UseFieldCameraLocomotionArgs) {
   const [stickVisual, setStickVisual] = useState<FieldCameraStickVisual>(null);
   const [pointerLocked, setPointerLocked] = useState(false);
+  const [exposureAdjustMode, setExposureAdjustMode] = useState<FieldCameraExposureAdjustMode>(null);
   const stickOriginRef = useRef({ x: 0, y: 0 });
   const collidersRef = useRef(walkColliders);
   collidersRef.current = walkColliders;
@@ -230,6 +249,29 @@ export function useFieldCameraLocomotion({
   apertureIndexRef.current = apertureIndex;
   const onApertureIndexChangeRef = useRef(onApertureIndexChange);
   onApertureIndexChangeRef.current = onApertureIndexChange;
+  const onShutterIndexChangeRef = useRef(onShutterIndexChange);
+  onShutterIndexChangeRef.current = onShutterIndexChange;
+  const shutterIndexRef = useRef(shutterIndex);
+  shutterIndexRef.current = shutterIndex;
+  const onIsoIndexChangeRef = useRef(onIsoIndexChange);
+  onIsoIndexChangeRef.current = onIsoIndexChange;
+  const isoIndexRef = useRef(isoIndex);
+  isoIndexRef.current = isoIndex;
+  const exposureAdjustModeRef = useRef<FieldCameraExposureAdjustMode>(null);
+  const exposureKeysHeldRef = useRef({
+    shutter: false,
+    aperture: false,
+    iso: false,
+  });
+  const exposureWheelGateRef = useRef({ lastStepAt: 0, direction: 0 as -1 | 0 | 1 });
+  const exposureWheelPendingRef = useRef<{
+    rafId: number;
+    direction: -1 | 1 | null;
+  }>({ rafId: 0, direction: null });
+
+  useEffect(() => {
+    exposureAdjustModeRef.current = exposureAdjustMode;
+  }, [exposureAdjustMode]);
   const focusMetersRef = useRef(focusMeters);
   focusMetersRef.current = focusMeters;
   const onFocusMetersChangeRef = useRef(onFocusMetersChange);
@@ -290,6 +332,16 @@ export function useFieldCameraLocomotion({
     totalMovement: 0,
     lockedMovementAccum: 0,
   });
+  /** Primary-button press before we know click (look / AF) vs drag (focus). */
+  const leftPressRef = useRef({
+    pending: false,
+    startX: 0,
+    startY: 0,
+    dragging: false,
+    wasLockedOnDown: false,
+    /** Sum of movement deltas — clientX/Y freeze under pointer lock. */
+    pendingMove: 0,
+  });
 
   const applyLookDelta = useCallback((dx: number, dy: number) => {
     const pose = poseRef.current;
@@ -315,6 +367,78 @@ export function useFieldCameraLocomotion({
     );
     onZoomNudgeRef.current(notches * stepMm);
   }, []);
+
+  const stepExposureIndex = useCallback((direction: -1 | 1) => {
+    const mode = exposureAdjustModeRef.current;
+    if (mode === 'shutter') {
+      const max = FIELD_SHUTTER_LABELS.length - 1;
+      /** Wheel-up (`direction` -1) lengthens shutter time. */
+      const next = clamp(shutterIndexRef.current - direction, 0, max);
+      if (next !== shutterIndexRef.current) {
+        shutterIndexRef.current = next;
+        onShutterIndexChangeRef.current(next);
+      }
+      return;
+    }
+    if (mode === 'aperture') {
+      const max = APERTURE_F_STOPS.length - 1;
+      const next = clamp(apertureIndexRef.current + direction, 0, max);
+      if (next !== apertureIndexRef.current) {
+        apertureIndexRef.current = next;
+        onApertureIndexChangeRef.current(next);
+      }
+      return;
+    }
+    if (mode === 'iso') {
+      const max = FIELD_ISO_STOPS.length - 1;
+      /** Wheel-up (`direction` -1) raises ISO. */
+      const next = clamp(isoIndexRef.current - direction, 0, max);
+      if (next !== isoIndexRef.current) {
+        isoIndexRef.current = next;
+        onIsoIndexChangeRef.current(next);
+      }
+    }
+  }, []);
+
+  const flushExposureWheelStep = useCallback(() => {
+    const pending = exposureWheelPendingRef.current;
+    pending.rafId = 0;
+    const direction = pending.direction;
+    pending.direction = null;
+    if (!direction || !exposureAdjustModeRef.current) return;
+
+    const now = performance.now();
+    const gate = exposureWheelGateRef.current;
+    if (
+      now - gate.lastStepAt < EXPOSURE_WHEEL_STEP_GAP_MS
+      && gate.direction === direction
+    ) {
+      return;
+    }
+    gate.lastStepAt = now;
+    gate.direction = direction;
+    stepExposureIndex(direction);
+  }, [stepExposureIndex]);
+
+  const queueExposureWheelStep = useCallback((direction: -1 | 1) => {
+    const pending = exposureWheelPendingRef.current;
+    pending.direction = direction;
+    if (pending.rafId !== 0) return;
+    pending.rafId = requestAnimationFrame(() => {
+      flushExposureWheelStep();
+    });
+  }, [flushExposureWheelStep]);
+
+  const applyWheelEvent = useCallback((event: WheelEvent) => {
+    const { deltaY } = event;
+    if (deltaY === 0) return;
+    if (exposureAdjustModeRef.current) {
+      const direction: -1 | 1 = deltaY > 0 ? 1 : -1;
+      queueExposureWheelStep(direction);
+      return;
+    }
+    applyZoomDelta(deltaY);
+  }, [applyZoomDelta, queueExposureWheelStep]);
 
   const applyApertureDragDelta = useCallback((deltaY: number) => {
     if (deltaY === 0) return;
@@ -371,7 +495,7 @@ export function useFieldCameraLocomotion({
   const applyFocusDragOffset = useCallback((totalDy: number) => {
     const minM = minFocusMeters(poseRef.current.focalLength);
     const drag = focusDragRef.current;
-    const deltaT = (totalDy / FOCUS_DRAG_PX_FOR_FULL_TRAVEL) * FOCUS_SLIDER_INFINITY_T;
+    const deltaT = (-totalDy / FOCUS_DRAG_PX_FOR_FULL_TRAVEL) * FOCUS_SLIDER_INFINITY_T;
     const nextT = clamp(drag.startSliderT + deltaT, 0, 1);
     onFocusMetersChangeRef.current(metersFromFocusSliderT(nextT, minM));
   }, []);
@@ -422,17 +546,63 @@ export function useFieldCameraLocomotion({
         lastClientY: 0,
       };
       endFocusDrag();
+      leftPressRef.current = {
+        pending: false,
+        startX: 0,
+        startY: 0,
+        dragging: false,
+        wasLockedOnDown: false,
+        pendingMove: 0,
+      };
       setStickVisual(null);
       if (typeof document !== 'undefined' && document.pointerLockElement) {
         document.exitPointerLock();
       }
       setPointerLocked(false);
+      exposureAdjustModeRef.current = null;
+      setExposureAdjustMode(null);
+      exposureKeysHeldRef.current = { shutter: false, aperture: false, iso: false };
+      const exposureWheelPending = exposureWheelPendingRef.current;
+      if (exposureWheelPending.rafId !== 0) {
+        cancelAnimationFrame(exposureWheelPending.rafId);
+      }
+      exposureWheelPending.rafId = 0;
+      exposureWheelPending.direction = null;
+      exposureWheelGateRef.current = { lastStepAt: 0, direction: 0 };
       return;
     }
 
+    const syncExposureAdjustModeFromHeldKeys = () => {
+      const held = exposureKeysHeldRef.current;
+      const next: FieldCameraExposureAdjustMode = held.iso
+        ? 'iso'
+        : held.aperture
+          ? 'aperture'
+          : held.shutter
+            ? 'shutter'
+            : null;
+      exposureAdjustModeRef.current = next;
+      setExposureAdjustMode(next);
+    };
+
+    const sceneLocked = () => {
+      const el = surfaceRef.current;
+      return Boolean(el && document.pointerLockElement === el);
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (!sceneLocked()) return;
+      if (isEditableTarget(event.target) || isPhotoSwipeOpen()) return;
       const key = event.key.toLowerCase();
+      if (!event.repeat && (key === '1' || key === '2' || key === '3')) {
+        const held = exposureKeysHeldRef.current;
+        if (key === '1') held.shutter = true;
+        else if (key === '2') held.aperture = true;
+        else held.iso = true;
+        syncExposureAdjustModeFromHeldKeys();
+        event.preventDefault();
+        return;
+      }
       const keys = keysRef.current;
       let handled = true;
       if (key === 'w' || key === 'arrowup') keys.forward = true;
@@ -462,6 +632,13 @@ export function useFieldCameraLocomotion({
 
     const onKeyUp = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
+      if (key === '1' || key === '2' || key === '3') {
+        const held = exposureKeysHeldRef.current;
+        if (key === '1') held.shutter = false;
+        else if (key === '2') held.aperture = false;
+        else held.iso = false;
+        syncExposureAdjustModeFromHeldKeys();
+      }
       const keys = keysRef.current;
       if (key === 'w' || key === 'arrowup') keys.forward = false;
       else if (key === 's' || key === 'arrowdown') keys.back = false;
@@ -476,27 +653,69 @@ export function useFieldCameraLocomotion({
 
     const onBlur = () => {
       keysRef.current = emptyKeys();
+      exposureKeysHeldRef.current = { shutter: false, aperture: false, iso: false };
+      exposureAdjustModeRef.current = null;
+      setExposureAdjustMode(null);
       verticalVelocityRef.current = 0;
       stanceTweenRef.current = null;
       endApertureDrag();
       endFocusDrag();
+      leftPressRef.current = {
+        pending: false,
+        startX: 0,
+        startY: 0,
+        dragging: false,
+        wasLockedOnDown: false,
+        pendingMove: 0,
+      };
     };
 
     const onPointerLockChange = () => {
       const el = surfaceRef.current;
       const locked = Boolean(el && document.pointerLockElement === el);
       setPointerLocked(locked);
+      if (locked) return;
+      keysRef.current = emptyKeys();
+      exposureKeysHeldRef.current = { shutter: false, aperture: false, iso: false };
+      exposureAdjustModeRef.current = null;
+      setExposureAdjustMode(null);
+    };
+
+    const requestSurfacePointerLock = () => {
+      const el = surfaceRef.current;
+      if (!el || document.pointerLockElement === el) return;
+      const lock = el.requestPointerLock();
+      if (lock && typeof lock.catch === 'function') {
+        void lock.catch(() => undefined);
+      }
     };
 
     const onDocumentMouseMove = (event: MouseEvent) => {
       const el = surfaceRef.current;
       const locked = Boolean(el && document.pointerLockElement === el);
       const middleHeld = (event.buttons & 4) !== 0;
-      const rightHeld = (event.buttons & 2) !== 0;
+      const leftHeld = (event.buttons & 1) !== 0;
       const apertureDrag = apertureDragRef.current;
       const focusDrag = focusDragRef.current;
+      const leftPress = leftPressRef.current;
 
-      if (focusDrag.active && rightHeld) {
+      if (leftPress.pending && !leftPress.dragging && leftHeld) {
+        if (event.movementX !== 0 || event.movementY !== 0) {
+          leftPress.pendingMove += Math.hypot(event.movementX, event.movementY);
+        }
+        const clientMove = Math.hypot(
+          event.clientX - leftPress.startX,
+          event.clientY - leftPress.startY,
+        );
+        if (
+          Math.max(leftPress.pendingMove, clientMove) >= LEFT_CLICK_FOCUS_TAP_PX
+        ) {
+          leftPress.dragging = true;
+          beginFocusDrag(leftPress.startY);
+        }
+      }
+
+      if (focusDrag.active && leftHeld) {
         if (locked) {
           focusDrag.lockedMovementAccum += event.movementY;
           applyFocusDragOffset(focusDrag.lockedMovementAccum);
@@ -508,7 +727,7 @@ export function useFieldCameraLocomotion({
         return;
       }
 
-      if (focusDrag.active && !rightHeld) {
+      if (focusDrag.active && !leftHeld) {
         endFocusDrag();
       }
 
@@ -527,7 +746,7 @@ export function useFieldCameraLocomotion({
         endApertureDrag();
       }
 
-      if (!el || !locked) return;
+      if (!el || !locked || leftPress.pending || focusDrag.active) return;
       applyLookDelta(event.movementX, event.movementY);
     };
 
@@ -535,7 +754,7 @@ export function useFieldCameraLocomotion({
       const el = surfaceRef.current;
       if (!el || document.pointerLockElement !== el) return;
       event.preventDefault();
-      applyZoomDelta(event.deltaY);
+      applyWheelEvent(event);
     };
 
     const onContextMenu = (event: MouseEvent) => {
@@ -565,28 +784,42 @@ export function useFieldCameraLocomotion({
       endApertureDrag();
     };
 
-    const onRightMouseDown = (event: MouseEvent) => {
-      if (event.button !== 2) return;
+    const onLeftMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0) return;
       const el = surfaceRef.current;
       if (!eventTargetInSurface(el, event.target)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      beginFocusDrag(event.clientY);
+      const wasLockedOnDown = document.pointerLockElement === el;
+      leftPressRef.current = {
+        pending: true,
+        startX: event.clientX,
+        startY: event.clientY,
+        dragging: false,
+        wasLockedOnDown,
+        pendingMove: 0,
+      };
     };
 
-    const onRightMouseUp = (event: MouseEvent) => {
-      if (event.button !== 2) return;
-      const drag = focusDragRef.current;
-      if (drag.active) {
-        const moved = Math.max(
-          drag.totalMovement,
-          Math.abs(drag.lockedMovementAccum),
-        );
-        endFocusDrag();
-        if (moved < RIGHT_CLICK_FOCUS_TAP_PX) {
+    const onLeftMouseUp = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const leftPress = leftPressRef.current;
+      if (leftPress.pending && !leftPress.dragging) {
+        if (leftPress.wasLockedOnDown) {
           onCenterAutoFocusRef.current?.();
+        } else {
+          requestSurfacePointerLock();
         }
       }
+      if (focusDragRef.current.active) {
+        endFocusDrag();
+      }
+      leftPressRef.current = {
+        pending: false,
+        startX: 0,
+        startY: 0,
+        dragging: false,
+        wasLockedOnDown: false,
+        pendingMove: 0,
+      };
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -598,9 +831,9 @@ export function useFieldCameraLocomotion({
     document.addEventListener('contextmenu', onContextMenu, true);
     document.addEventListener('auxclick', onAuxClick, true);
     document.addEventListener('mousedown', onMiddleMouseDown, true);
-    document.addEventListener('mousedown', onRightMouseDown, true);
+    document.addEventListener('mousedown', onLeftMouseDown, true);
     document.addEventListener('mouseup', onMiddleMouseUp);
-    document.addEventListener('mouseup', onRightMouseUp);
+    document.addEventListener('mouseup', onLeftMouseUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -611,9 +844,9 @@ export function useFieldCameraLocomotion({
       document.removeEventListener('contextmenu', onContextMenu, true);
       document.removeEventListener('auxclick', onAuxClick, true);
       document.removeEventListener('mousedown', onMiddleMouseDown, true);
-      document.removeEventListener('mousedown', onRightMouseDown, true);
+      document.removeEventListener('mousedown', onLeftMouseDown, true);
       document.removeEventListener('mouseup', onMiddleMouseUp);
-      document.removeEventListener('mouseup', onRightMouseUp);
+      document.removeEventListener('mouseup', onLeftMouseUp);
       if (document.pointerLockElement) {
         document.exitPointerLock();
       }
@@ -622,7 +855,7 @@ export function useFieldCameraLocomotion({
     applyApertureDragDelta,
     applyFocusDragOffset,
     applyLookDelta,
-    applyZoomDelta,
+    applyWheelEvent,
     beginApertureDrag,
     beginFocusDrag,
     enabled,
@@ -729,17 +962,17 @@ export function useFieldCameraLocomotion({
 
   const onSurfacePointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (!enabled) return;
+    if (isPhotoSwipeOpen()) return;
     const el = surfaceRef.current;
     if (!el) return;
-    if (event.pointerType === 'mouse' && document.pointerLockElement === el) {
-      if (event.button === 0) {
+    if (event.pointerType === 'mouse') {
+      if (document.pointerLockElement === el && event.button === 2) {
         event.preventDefault();
         event.stopPropagation();
         onShutterRef.current?.();
       }
       return;
     }
-    if (event.button !== 0 && event.pointerType === 'mouse') return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const localX = event.clientX - rect.left;
@@ -778,12 +1011,6 @@ export function useFieldCameraLocomotion({
       return;
     }
 
-    // Desktop: click locks the pointer for continuous look. Unlock with Esc
-    // (browser default) — a second click must not drop the lock.
-    event.preventDefault();
-    event.stopPropagation();
-    if (document.pointerLockElement === el) return;
-    void el.requestPointerLock();
   }, [enabled, surfaceRef]);
 
   const onSurfacePointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
@@ -843,13 +1070,14 @@ export function useFieldCameraLocomotion({
     if (!enabled) return;
     event.preventDefault();
     event.stopPropagation();
-    applyZoomDelta(event.deltaY);
-  }, [applyZoomDelta, enabled]);
+    applyWheelEvent(event.nativeEvent);
+  }, [applyWheelEvent, enabled]);
 
   return {
     stickVisual,
     stickRadius: STICK_RADIUS_PX,
     pointerLocked,
+    exposureAdjustMode,
     surfaceHandlers: {
       onPointerDown: onSurfacePointerDown,
       onPointerMove: onSurfacePointerMove,

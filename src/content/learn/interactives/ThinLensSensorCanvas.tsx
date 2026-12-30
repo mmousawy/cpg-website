@@ -12,7 +12,7 @@ import {
   SMAA,
   ToneMapping,
 } from '@react-three/postprocessing';
-import { memo, Suspense, useEffect, useRef, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ShaderMaterial } from 'three';
 import {
   BlendFunction,
@@ -30,6 +30,7 @@ import {
   Vector3,
 } from 'three';
 
+import { waitAnimationFrames } from './fieldCameraCapture';
 import FieldCameraShutterFlashController from './FieldCameraShutterFlashController';
 import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
 import {
@@ -39,7 +40,7 @@ import {
 import { ThinLensShutterDim } from './thinLensShutterDimEffect';
 import { ThinLensComposerLensFlare, ThinLensLensFlareDrive } from './ThinLensSunFlarePass';
 import ThinLensWorld from './ThinLensWorld';
-import { THIN_LENS_GL_PROPS } from './ThinLensWebGLSupport';
+import { THIN_LENS_SENSOR_GL_PROPS } from './ThinLensWebGLSupport';
 import {
   fieldCameraSceneLightScale,
 } from './fieldCameraExposure';
@@ -486,9 +487,9 @@ export type ThinLensSensorCanvasProps = {
   onAutoFocusMeters?: (meters: number | null) => void;
   /** Viewfinder overlay placement for the AF square (0–1 of the live view). */
   onAutoFocusPick?: (pick: { x: number; y: number; locked: boolean }) => void;
-  /** Right button is reserved for manual focus drag on the viewfinder wrapper. */
-  disableRightButtonAutoFocus?: boolean;
-  /** Registers center crosshair AF for short right-click (no drag). */
+  /** Left button is reserved for manual focus drag on the viewfinder wrapper. */
+  disableLeftButtonAutoFocus?: boolean;
+  /** Registers center crosshair AF for short left-click (no drag). */
   registerCenterAutoFocus?: (pickCenter: () => void) => void;
   /** Left-click shutter — increment to flash dim briefly. */
   shutterSignal?: number;
@@ -496,23 +497,38 @@ export type ThinLensSensorCanvasProps = {
   isoNoiseOpacity?: number;
   /** RGB chroma mix for live-view grain (0 = luma only). */
   isoNoiseChroma?: number;
+  /** Fired after world + post shaders have compiled and a finished frame is drawn. */
+  onReady?: () => void;
+  onLoadProgress?: (progress: number, label: string) => void;
 };
 
 const _focusNdc = new Vector2();
 const _focusRaycaster = new Raycaster();
 const TOUCH_FOCUS_TAP_PX = 12;
 
+function objectSkipsFocusPick(object: {
+  userData?: Record<string, unknown>;
+  parent: unknown;
+} | null): boolean {
+  let obj = object;
+  while (obj) {
+    if (obj.userData?.skipFocusPick) return true;
+    obj = obj.parent as typeof obj;
+  }
+  return false;
+}
+
 function SensorFocusPicker({
   enabled,
   onAutoFocusMeters,
   onAutoFocusPick,
-  disableRightButtonAutoFocus = false,
+  disableLeftButtonAutoFocus = false,
   registerCenterAutoFocus,
 }: {
   enabled: boolean;
   onAutoFocusMeters: (meters: number | null) => void;
   onAutoFocusPick?: (pick: { x: number; y: number; locked: boolean }) => void;
-  disableRightButtonAutoFocus?: boolean;
+  disableLeftButtonAutoFocus?: boolean;
   registerCenterAutoFocus?: (pickCenter: () => void) => void;
 }) {
   const { camera, scene, gl } = useThree();
@@ -544,17 +560,12 @@ function SensorFocusPicker({
       _focusNdc.set(ndcX, ndcY);
       _focusRaycaster.setFromCamera(_focusNdc, camera);
       const hits = _focusRaycaster.intersectObjects(scene.children, true);
-      const hit = hits.find((entry) => {
-        let obj: { userData?: Record<string, unknown>; parent: unknown } | null = entry.object;
-        while (obj) {
-          if (obj.userData?.skipFocusPick) return false;
-          obj = obj.parent as typeof obj;
-        }
-        return true;
-      });
+      const hit = hits.find((entry) => !objectSkipsFocusPick(entry.object));
       if (!hit) {
+        /** Sky dome is the only skipFocusPick mesh — treat it as an infinity subject. */
+        const sky = hits.some((entry) => objectSkipsFocusPick(entry.object));
         onPickRef.current(null);
-        reportPick(ndcX, ndcY, false);
+        reportPick(ndcX, ndcY, sky);
         return;
       }
       /** Same metric as CoC `length(viewPosition)` and `cocMaterial.focusDistance`. */
@@ -587,21 +598,22 @@ function SensorFocusPicker({
       // Locked: pointer-locked AF/look is handled on the viewfinder wrapper.
       if (lockOwnsCanvas()) return;
 
-      if (
-        !disableRightButtonAutoFocus
-        && event.button === 2
-        && event.pointerType === 'mouse'
-      ) {
-        event.preventDefault();
-        pickAtNdc(0, 0);
-        return;
-      }
-      if (event.button !== 0) return;
-
       if (event.pointerType === 'mouse') {
+        if (disableLeftButtonAutoFocus) {
+          if (event.button !== 2) return;
+          pickAtClient(event.clientX, event.clientY);
+          return;
+        }
+        if (event.button === 2) {
+          event.preventDefault();
+          pickAtNdc(0, 0);
+          return;
+        }
+        if (event.button !== 0) return;
         pickAtClient(event.clientX, event.clientY);
         return;
       }
+      if (event.button !== 0) return;
 
       const rect = el.getBoundingClientRect();
       const localX = event.clientX - rect.left;
@@ -614,7 +626,7 @@ function SensorFocusPicker({
     };
 
     const onDocPointerDown = (event: PointerEvent) => {
-      if (disableRightButtonAutoFocus || event.button !== 2) return;
+      if (disableLeftButtonAutoFocus || event.button !== 0) return;
       if (!lockOwnsCanvas()) return;
       event.preventDefault();
       // Cursor is hidden while locked — refocus at viewfinder center.
@@ -661,7 +673,7 @@ function SensorFocusPicker({
       document.removeEventListener('pointerdown', onDocPointerDown, true);
       document.removeEventListener('contextmenu', onContextMenu, true);
     };
-  }, [camera, disableRightButtonAutoFocus, enabled, gl, registerCenterAutoFocus, scene]);
+  }, [camera, disableLeftButtonAutoFocus, enabled, gl, registerCenterAutoFocus, scene]);
 
   return null;
 }
@@ -692,7 +704,15 @@ function SensorRendererSizeGuard() {
   return null;
 }
 
-const DeferredSensorEffects = memo(function DeferredSensorEffects(props: {
+const SensorWarmup = memo(function SensorWarmup({
+  worldReady,
+  onReady,
+  onLoadProgress,
+  ...effectProps
+}: {
+  worldReady: boolean;
+  onReady?: () => void;
+  onLoadProgress?: (progress: number, label: string) => void;
   focusDistance: number | null;
   focalLength: number;
   fNumber: number;
@@ -700,17 +720,63 @@ const DeferredSensorEffects = memo(function DeferredSensorEffects(props: {
   isoNoiseOpacity: number;
   isoNoiseChroma: number;
 }) {
-  const [ready, setReady] = useState(false);
-  const armed = useRef(false);
-  useFrame(() => {
-    if (armed.current) return;
-    armed.current = true;
-    setReady(true);
-  });
-  if (!ready) return null;
-  return <SensorEffects
-    {...props}
-  />;
+  const { gl, scene, camera } = useThree();
+  const [effectsOn, setEffectsOn] = useState(false);
+  const onReadyRef = useRef(onReady);
+  const onProgressRef = useRef(onLoadProgress);
+  useEffect(() => {
+    onReadyRef.current = onReady;
+    onProgressRef.current = onLoadProgress;
+  }, [onLoadProgress, onReady]);
+
+  useEffect(() => {
+    if (!worldReady) return;
+    let cancelled = false;
+    const run = async () => {
+      onProgressRef.current?.(0.72, 'Compiling shaders');
+      try {
+        await gl.compileAsync(scene, camera);
+      } catch {
+        // First draw still compiles anything compileAsync skipped.
+      }
+      if (cancelled) return;
+      setEffectsOn(true);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [camera, gl, scene, worldReady]);
+
+  useEffect(() => {
+    if (!effectsOn) return;
+    let cancelled = false;
+    const run = async () => {
+      onProgressRef.current?.(0.86, 'Compiling shaders');
+      await waitAnimationFrames(1);
+      if (cancelled) return;
+      try {
+        await gl.compileAsync(scene, camera);
+      } catch {
+        // Composer passes compile on the following frames.
+      }
+      await waitAnimationFrames(2);
+      if (cancelled) return;
+      onProgressRef.current?.(1, 'Ready');
+      onReadyRef.current?.();
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [camera, effectsOn, gl, scene]);
+
+  if (!effectsOn) return null;
+  return (
+    <SensorEffects
+      {...effectProps}
+    />
+  );
 });
 
 function SensorScene({
@@ -722,14 +788,21 @@ function SensorScene({
   exposureBrightness,
   onAutoFocusMeters,
   onAutoFocusPick,
-  disableRightButtonAutoFocus = false,
+  disableLeftButtonAutoFocus = false,
   registerCenterAutoFocus,
   shutterSignal = 0,
   isoNoiseOpacity = 0.08,
   isoNoiseChroma = 0.9,
+  onReady,
+  onLoadProgress,
 }: ThinLensSensorCanvasProps) {
   const postExposure = exposureBrightness ?? apertureBrightnessMultiplier(fNumber);
   const sceneLightScale = fieldCameraSceneLightScale(postExposure);
+  const [worldReady, setWorldReady] = useState(false);
+  const onWorldReady = useCallback(() => {
+    onLoadProgress?.(0.68, 'Building scene');
+    setWorldReady(true);
+  }, [onLoadProgress]);
   return (
     <>
       <SensorCameraRig
@@ -751,6 +824,7 @@ function SensorScene({
           fNumber={fNumber}
           focusDistance={focusDistance}
           exposureBrightness={sceneLightScale}
+          onContentReady={onWorldReady}
         />
       </Suspense>
       {onAutoFocusMeters ? (
@@ -758,7 +832,7 @@ function SensorScene({
           enabled
           onAutoFocusMeters={onAutoFocusMeters}
           onAutoFocusPick={onAutoFocusPick}
-          disableRightButtonAutoFocus={disableRightButtonAutoFocus}
+          disableLeftButtonAutoFocus={disableLeftButtonAutoFocus}
           registerCenterAutoFocus={registerCenterAutoFocus}
         />
       ) : null}
@@ -766,7 +840,10 @@ function SensorScene({
         signal={shutterSignal}
       />
       <SensorRendererSizeGuard />
-      <DeferredSensorEffects
+      <SensorWarmup
+        worldReady={worldReady}
+        onReady={onReady}
+        onLoadProgress={onLoadProgress}
         focusDistance={focusDistance}
         focalLength={focalLength}
         fNumber={fNumber}
@@ -785,7 +862,7 @@ export default function ThinLensSensorCanvas(props: ThinLensSensorCanvasProps) {
       className={className}
       shadows
       dpr={[1, 1.25]}
-      gl={THIN_LENS_GL_PROPS}
+      gl={THIN_LENS_SENSOR_GL_PROPS}
       camera={{ fov: 40, near: 2, far: SENSOR_CLIP_FAR, position: [0, 0, 5] }}
       style={{ width: '100%', height: '100%', pointerEvents }}
       onCreated={({ gl }) => {

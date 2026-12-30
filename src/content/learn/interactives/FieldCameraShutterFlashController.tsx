@@ -3,13 +3,12 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 
-import { fieldCameraShutterFlashState } from './fieldCameraShutterFlashState';
+import { prefersReducedMotion } from '@/utils/reduceMotion';
 
-const FADE_DOWN_S = 0.1;
-const HOLD_S = 0.05;
-const FADE_UP_S = 0.16;
-
-type Phase = 'idle' | 'fadeDown' | 'hold' | 'fadeUp';
+import {
+  fieldCameraShutterFlashAmounts,
+  fieldCameraShutterFlashState,
+} from './fieldCameraShutterFlashState';
 
 export default function FieldCameraShutterFlashController({
   signal,
@@ -17,59 +16,34 @@ export default function FieldCameraShutterFlashController({
   signal: number;
 }) {
   const lastSignalRef = useRef(signal);
-  const phaseRef = useRef<Phase>('idle');
-  const tRef = useRef(0);
-  const busyRef = useRef(false);
+  const startedAtRef = useRef(0);
+  const reducedMotionRef = useRef(false);
 
   useEffect(() => {
     if (signal === lastSignalRef.current) return;
     lastSignalRef.current = signal;
-    if (busyRef.current) return;
-    busyRef.current = true;
-    phaseRef.current = 'fadeDown';
-    tRef.current = 0;
+    startedAtRef.current = performance.now();
+    reducedMotionRef.current = prefersReducedMotion();
+    const start = fieldCameraShutterFlashAmounts(0, reducedMotionRef.current);
+    fieldCameraShutterFlashState.dim = start.dim;
+    fieldCameraShutterFlashState.overlay = start.overlay;
   }, [signal]);
 
-  useFrame((_, dt) => {
-    const phase = phaseRef.current;
-    if (phase === 'idle') {
+  useFrame(() => {
+    if (startedAtRef.current <= 0) {
       fieldCameraShutterFlashState.dim = 0;
+      fieldCameraShutterFlashState.overlay = 0;
       return;
     }
 
-    tRef.current += dt;
-    const t = tRef.current;
-
-    if (phase === 'fadeDown') {
-      const u = Math.min(1, t / FADE_DOWN_S);
-      fieldCameraShutterFlashState.dim = u * u;
-      if (u >= 1) {
-        fieldCameraShutterFlashState.dim = 1;
-        phaseRef.current = 'hold';
-        tRef.current = 0;
-      }
-      return;
-    }
-
-    if (phase === 'hold') {
-      fieldCameraShutterFlashState.dim = 1;
-      if (t >= HOLD_S) {
-        phaseRef.current = 'fadeUp';
-        tRef.current = 0;
-      }
-      return;
-    }
-
-    if (phase === 'fadeUp') {
-      const u = Math.min(1, t / FADE_UP_S);
-      const eased = 1 - (1 - u) ** 2;
-      fieldCameraShutterFlashState.dim = 1 - eased;
-      if (u >= 1) {
-        fieldCameraShutterFlashState.dim = 0;
-        phaseRef.current = 'idle';
-        busyRef.current = false;
-        tRef.current = 0;
-      }
+    const amounts = fieldCameraShutterFlashAmounts(
+      performance.now() - startedAtRef.current,
+      reducedMotionRef.current,
+    );
+    fieldCameraShutterFlashState.dim = amounts.dim;
+    fieldCameraShutterFlashState.overlay = amounts.overlay;
+    if (amounts.dim <= 0 && amounts.overlay <= 0) {
+      startedAtRef.current = 0;
     }
   });
 

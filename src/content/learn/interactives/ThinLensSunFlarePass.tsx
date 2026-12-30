@@ -221,7 +221,9 @@ type ThinLensLensFlareDriveProps = {
   fNumber: number;
 };
 
-export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps) {
+export function ThinLensLensFlareDrive({
+  fNumber,
+}: ThinLensLensFlareDriveProps) {
   const { camera, scene, size } = useThree();
   const occludersRef = useRef<SunOccluder[]>([]);
   const lastOccluderRefreshRef = useRef(0);
@@ -297,8 +299,9 @@ export function ThinLensLensFlareDrive({ fNumber }: ThinLensLensFlareDriveProps)
 
 /**
  * Shadertoy 4sX3Rs overlay for the sensor composer. Sun NDC and occlusion
- * come from {@link ThinLensLensFlareDrive}. The effect adds onto the ACES
- * image; keep `NORMAL` blend so the scene is not added twice.
+ * come from {@link ThinLensLensFlareDrive}. Flare UV stays in viewfinder
+ * space; extra glare follows look angle. Keep `NORMAL` blend so the
+ * scene is not added twice.
  */
 export function ThinLensComposerLensFlare() {
   return (

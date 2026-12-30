@@ -501,6 +501,15 @@ button:disabled,
   -webkit-backdrop-filter: blur(8px);
 }
 
+.pswp__button--field-camera-download-all {
+  width: auto;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+
 /* Ensure outlines don't transition */
 a, button, input, textarea, select, [tabindex] {
   transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, translate;

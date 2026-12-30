@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import {
   GRASS_CLIPMAP_INNER_SHARE,
   GRASS_CLIPMAP_MID_SHARE,
-  GRASS_FADE_WIDE_M,
   GRASS_RADIUS_BENCH_M,
   GRASS_RADIUS_MAX_M,
   GRASS_RADIUS_MID_M,
@@ -30,12 +29,12 @@ function liveCamera(pitch = -0.18) {
 }
 
 describe('grass view radius', () => {
-  it('starts larger than the old wrap and grows with focal length', () => {
+  it('tracks the live crop and grows with focal length up to the cap', () => {
     const wide = grassViewRadiusScene(FOCAL_LENGTH_LIMITS.min, false);
     const zoomed = grassViewRadiusScene(48, false);
     const capped = grassViewRadiusScene(FOCAL_LENGTH_LIMITS.max, false);
-    expect(wide).toBeCloseTo(GRASS_FADE_WIDE_M * WORLD_UNITS_PER_METER, 5);
-    expect(wide).toBeGreaterThan(GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER);
+    /** At 16 mm the radius equals the inner wrap — nothing renders past it. */
+    expect(wide).toBeCloseTo(GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER, 5);
     expect(zoomed).toBeGreaterThan(wide);
     expect(capped).toBeCloseTo(GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER, 5);
     expect(grassViewRadiusScene(16, true)).toBeCloseTo(

@@ -97,10 +97,23 @@ function loadTexture(url: string): Promise<Texture> {
 
 /**
  * Load the prebaked meadow maps. Cached so sensor and bench share one set.
+ * `onProgress` reports 0–1 as the maps arrive (used by the loading overlay).
  */
-export function loadGrassFieldTextures(): Promise<GrassFieldTextures> {
-  if (grassFieldTextures) return Promise.resolve(grassFieldTextures);
+export function loadGrassFieldTextures(
+  onProgress?: (fraction: number) => void,
+): Promise<GrassFieldTextures> {
+  if (grassFieldTextures) {
+    onProgress?.(1);
+    return Promise.resolve(grassFieldTextures);
+  }
   if (grassFieldTexturesPromise) return grassFieldTexturesPromise;
+
+  let heightDone = 0;
+  let varietyDone = 0;
+  let noiseDone = 0;
+  const report = () => {
+    onProgress?.((heightDone + varietyDone + noiseDone) / 3);
+  };
 
   grassFieldTexturesPromise = Promise.all([
     fetch(GRASS_HEIGHT_MAP_URL).then((response) => {
@@ -108,9 +121,21 @@ export function loadGrassFieldTextures(): Promise<GrassFieldTextures> {
         throw new Error(`Failed to load ${GRASS_HEIGHT_MAP_URL}`);
       }
       return response.arrayBuffer();
+    }).then((buffer) => {
+      heightDone = 1;
+      report();
+      return buffer;
     }),
-    loadTexture(GRASS_VARIETY_MAP_URL),
-    loadTexture(GRASS_NOISE_MAP_URL),
+    loadTexture(GRASS_VARIETY_MAP_URL).then((texture) => {
+      varietyDone = 1;
+      report();
+      return texture;
+    }),
+    loadTexture(GRASS_NOISE_MAP_URL).then((texture) => {
+      noiseDone = 1;
+      report();
+      return texture;
+    }),
   ]).then(([heightBuffer, variety, noise]) => {
     const varietyImage = variety.image as { width?: number } | undefined;
     if (varietyImage?.width && varietyImage.width !== GRASS_MAP_SIZE) {

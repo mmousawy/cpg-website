@@ -4,13 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 
 import { layeredPhotoSceneColors as sceneColors } from './layeredPhotoSceneColors';
 import { FOCUS_MARK_GREEN_MS, FOCUS_MARK_STROKE } from './LayeredPhotoScene';
+import type { FieldCameraExposureAdjustMode } from './useFieldCameraLocomotion';
+import { formatFocusMeters } from './thinLensSceneShared';
 
 export type FieldCameraAfPick = {
   /** 0–1 of viewfinder width. */
   x: number;
   /** 0–1 of viewfinder height. */
   y: number;
-  /** True when a usable subject was hit. */
+  /** True when a usable subject or the sky was hit. */
   locked: boolean;
   /** Bumps on every auto-focus so the square can retrigger. */
   id: number;
@@ -39,6 +41,10 @@ type FieldCameraViewfinderOverlayProps = {
   focalLength: number;
   /** Current f-number (e.g. 5.6) — shown in the OSD when aperture changes. */
   apertureFNumber: number;
+  focusMeters: number | null;
+  shutterLabel: string;
+  iso: number;
+  exposureAdjustMode: FieldCameraExposureAdjustMode;
   afPick: FieldCameraAfPick | null;
   focusSettled: boolean;
 };
@@ -60,9 +66,20 @@ function snap(value: number) {
   return Math.round(value);
 }
 
+function focusMetersOsdLabel(meters: number | null): string {
+  if (meters === null || !Number.isFinite(meters)) {
+    return '∞';
+  }
+  return formatFocusMeters(meters);
+}
+
 export default function FieldCameraViewfinderOverlay({
   focalLength,
   apertureFNumber,
+  focusMeters,
+  shutterLabel,
+  iso,
+  exposureAdjustMode,
   afPick,
   focusSettled,
 }: FieldCameraViewfinderOverlayProps) {
@@ -70,8 +87,14 @@ export default function FieldCameraViewfinderOverlay({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [showFocalLength, setShowFocalLength] = useState(false);
   const [showAperture, setShowAperture] = useState(false);
+  const [showFocusDistance, setShowFocusDistance] = useState(false);
+  const [showShutter, setShowShutter] = useState(false);
+  const [showIso, setShowIso] = useState(false);
   const lastFocalLengthRef = useRef<number | null>(null);
   const lastApertureRef = useRef<number | null>(null);
+  const lastFocusMetersRef = useRef<number | null | undefined>(undefined);
+  const lastShutterLabelRef = useRef<string | null>(null);
+  const lastIsoRef = useRef<number | null>(null);
   const [focusPhase, setFocusPhase] = useState<FocusMarkPhase>('hidden');
   const awaitingGreenPickIdRef = useRef<number | null>(null);
 
@@ -105,6 +128,38 @@ export default function FieldCameraViewfinderOverlay({
     const hide = window.setTimeout(() => setShowAperture(false), EXPOSURE_OSD_HIDE_MS);
     return () => window.clearTimeout(hide);
   }, [apertureFNumber]);
+
+  useEffect(() => {
+    const previous = lastFocusMetersRef.current;
+    lastFocusMetersRef.current = focusMeters;
+    if (previous === undefined) return;
+    if (previous === focusMeters) return;
+    setShowFocusDistance(true);
+    const hide = window.setTimeout(() => setShowFocusDistance(false), EXPOSURE_OSD_HIDE_MS);
+    return () => window.clearTimeout(hide);
+  }, [focusMeters]);
+
+  useEffect(() => {
+    const previous = lastShutterLabelRef.current;
+    lastShutterLabelRef.current = shutterLabel;
+    if (previous === null || previous === shutterLabel) return;
+    setShowShutter(true);
+    const hide = window.setTimeout(() => setShowShutter(false), EXPOSURE_OSD_HIDE_MS);
+    return () => window.clearTimeout(hide);
+  }, [shutterLabel]);
+
+  useEffect(() => {
+    const previous = lastIsoRef.current;
+    lastIsoRef.current = iso;
+    if (previous === null || previous === iso) return;
+    setShowIso(true);
+    const hide = window.setTimeout(() => setShowIso(false), EXPOSURE_OSD_HIDE_MS);
+    return () => window.clearTimeout(hide);
+  }, [iso]);
+
+  const showShutterOsd = showShutter || exposureAdjustMode === 'shutter';
+  const showApertureOsd = showAperture || exposureAdjustMode === 'aperture';
+  const showIsoOsd = showIso || exposureAdjustMode === 'iso';
 
   useEffect(() => {
     if (!afPick || afPick.id === 0) return;
@@ -153,7 +208,11 @@ export default function FieldCameraViewfinderOverlay({
   const osdAnchorX = afSquareVisible ? markCx : cx;
   const osdAnchorY = afSquareVisible ? markCy : cy;
   const osdStackBottom = osdAnchorY - markHalf - EXPOSURE_OSD_GAP_PX;
-  const showExposureOsd = showFocalLength || showAperture;
+  const showViewfinderOsd = showFocalLength
+    || showApertureOsd
+    || showFocusDistance
+    || showShutterOsd
+    || showIsoOsd;
 
   return (
     <div
@@ -227,7 +286,7 @@ export default function FieldCameraViewfinderOverlay({
           ) : null}
         </svg>
       ) : null}
-      {showExposureOsd ? (
+      {showViewfinderOsd ? (
         <div
           className="absolute flex flex-col-reverse items-center"
           style={{
@@ -242,9 +301,24 @@ export default function FieldCameraViewfinderOverlay({
               {`${Math.round(focalLength)}mm`}
             </ViewfinderOsdPill>
           ) : null}
-          {showAperture ? (
+          {showApertureOsd ? (
             <ViewfinderOsdPill>
               {`f/${apertureFNumber}`}
+            </ViewfinderOsdPill>
+          ) : null}
+          {showShutterOsd ? (
+            <ViewfinderOsdPill>
+              {shutterLabel}
+            </ViewfinderOsdPill>
+          ) : null}
+          {showIsoOsd ? (
+            <ViewfinderOsdPill>
+              {`ISO ${iso}`}
+            </ViewfinderOsdPill>
+          ) : null}
+          {showFocusDistance ? (
+            <ViewfinderOsdPill>
+              {focusMetersOsdLabel(focusMeters)}
             </ViewfinderOsdPill>
           ) : null}
         </div>

@@ -63,17 +63,37 @@ import { terrainOffsetY } from './thinLensTerrain';
 import { buildFieldCameraColliders } from './fieldCameraCollision';
 import { useAnimatedFocusMeters } from './useAnimatedFocusMeters';
 import { useAnimatedFocalLength } from './useAnimatedFocalLength';
-import { preloadFieldCameraAssets } from './thinLensFieldCameraAssets';
+import FieldCameraLoadingOverlay, {
+  FIELD_CAMERA_STAGE_CLASS,
+} from './FieldCameraLoadingOverlay';
+import {
+  getFieldCameraLoadProgress,
+  preloadFieldCameraAssets,
+  subscribeFieldCameraLoadProgress,
+} from './thinLensFieldCameraAssets';
+
+function FieldCameraBootFallback() {
+  const [load, setLoad] = useState(getFieldCameraLoadProgress);
+
+  useEffect(() => subscribeFieldCameraLoadProgress(setLoad), []);
+
+  return (
+    <div
+      className={FIELD_CAMERA_STAGE_CLASS}
+    >
+      <FieldCameraLoadingOverlay
+        progress={load.progress * 0.62}
+        label={load.label}
+      />
+    </div>
+  );
+}
 
 const ThinLensDualCanvas = dynamic(
   () => import('./ThinLensDualCanvas'),
   {
     ssr: false,
-    loading: () => (
-      <div
-        className="h-[min(78vh,720px)] min-h-[320px] w-full rounded-xl border border-border-color bg-[#14181f]"
-      />
-    ),
+    loading: FieldCameraBootFallback,
   },
 );
 

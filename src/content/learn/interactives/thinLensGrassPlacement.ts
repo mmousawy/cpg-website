@@ -21,10 +21,10 @@ export const GRASS_RADIUS_MID_M = 136;
 /** Cap so a 300 mm crop still fills without covering the whole lawn. */
 export const GRASS_RADIUS_MAX_M = 240;
 /**
- * Live fade radius at 16 mm. Wider than the inner wrap so mid/outer rings
- * still fill the far meadow instead of dying at the near clipmap edge.
+ * Fade-start share of the live radius. Blades reach full density at 82% of
+ * the radius and fade out smoothly, so nothing renders past the crop.
  */
-export const GRASS_FADE_WIDE_M = 204;
+export const GRASS_FADE_START = 0.68;
 /** Bench wrap matches the live wide radius so the iso lawn stays dense. */
 export const GRASS_RADIUS_BENCH_M = GRASS_RADIUS_WIDE_M;
 export const GRASS_SCREEN_MARGIN = 1.55;
@@ -39,7 +39,7 @@ export function grassViewRadiusScene(focalLength: number, bench: boolean): numbe
   if (bench) return GRASS_RADIUS_BENCH_M * WORLD_UNITS_PER_METER;
   const wide = Math.max(FOCAL_LENGTH_LIMITS.min, 1);
   const scale = Math.max(focalLength, wide) / wide;
-  const meters = Math.min(GRASS_RADIUS_MAX_M, GRASS_FADE_WIDE_M * scale);
+  const meters = Math.min(GRASS_RADIUS_MAX_M, GRASS_RADIUS_WIDE_M * scale);
   return meters * WORLD_UNITS_PER_METER;
 }
 

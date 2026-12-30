@@ -349,11 +349,11 @@ export function meadowSurfaceColor(
     ? lerpRgb(MEADOW_DRY, MEADOW_OLIVE, tint * 2)
     : lerpRgb(MEADOW_OLIVE, MEADOW_LUSH, (tint - 0.5) * 2);
   const blended = lerpRgb(byElev, byTint, 0.55);
-  const tuft = fbm(worldX * 0.003 - 4.0, lateralZ * 0.003 + 2.2, 2);
-  let meadow = lerpRgb(blended, MEADOW_ELEV_LOW, smoothstep(0.58, 0.9, tuft) * 0.12);
-  meadow = lerpRgb(meadow, MEADOW_LUSH, smoothstep(0.14, 0.4, tuft) * 0.1);
-  meadow = lerpRgb(meadow, byTint, moist * 0.22);
-  const fleck = (grassTintNoise(worldX * 1.4 + 20, lateralZ * 1.4 - 9) - 0.5) * 0.05;
+  const tuft = fbm(worldX * 0.0016 - 4.0, lateralZ * 0.0016 + 2.2, 2);
+  let meadow = lerpRgb(blended, MEADOW_ELEV_LOW, smoothstep(0.58, 0.9, tuft) * 0.06);
+  meadow = lerpRgb(meadow, MEADOW_LUSH, smoothstep(0.14, 0.4, tuft) * 0.05);
+  meadow = lerpRgb(meadow, byTint, moist * 0.12);
+  const fleck = (grassTintNoise(worldX * 1.15 + 20, lateralZ * 1.15 - 9) - 0.5) * 0.02;
   meadow = [
     Math.min(1, Math.max(0, meadow[0] + fleck)),
     Math.min(1, Math.max(0, meadow[1] + fleck * 0.7)),
@@ -410,8 +410,8 @@ export function meadowSurfaceColor(
 
   const valley = meadowW * inMeadow;
   let meadowFin = meadow;
-  meadowFin = lerpRgb(meadowFin, MEADOW_ELEV_LOW, smoothstep(0.55, 0.85, runnel) * valley * 0.16);
-  meadowFin = lerpRgb(meadowFin, MEADOW_LUSH, smoothstep(0.28, 0.52, rib) * valley * 0.12);
+  meadowFin = lerpRgb(meadowFin, MEADOW_ELEV_LOW, smoothstep(0.55, 0.85, runnel) * valley * 0.07);
+  meadowFin = lerpRgb(meadowFin, MEADOW_LUSH, smoothstep(0.28, 0.52, rib) * valley * 0.05);
 
   let col = meadowFin;
   col = lerpRgb(col, midCol, midW);

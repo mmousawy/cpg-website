@@ -22,13 +22,35 @@ import {
   Vector3,
 } from 'three';
 
+import { useMatchMedia } from '@/hooks/useMatchMedia';
+import { isPhotoSwipeOpen } from '@/utils/photoswipe';
+
 import type { FieldCameraCollider } from './fieldCameraCollision';
+import {
+  FIELD_ISO_STOPS,
+  FIELD_SHUTTER_LABELS,
+} from './fieldCameraExposure';
+import {
+  copySensorCanvas,
+  encodeFieldCameraJpeg,
+  waitAnimationFrames,
+  type FieldCameraPhoto,
+} from './fieldCameraCapture';
+import FieldCameraControlsHint from './FieldCameraControlsHint';
+import FieldCameraFilmstrip from './FieldCameraFilmstrip';
 import FieldCameraHud from './FieldCameraHud';
+import FieldCameraLoadingOverlay from './FieldCameraLoadingOverlay';
+import FieldCameraShutterOverlay from './FieldCameraShutterOverlay';
+import { FIELD_CAMERA_SHUTTER_EFFECT_MS } from './fieldCameraShutterFlashState';
 import FieldCameraViewfinderOverlay, {
   type FieldCameraAfPick,
 } from './FieldCameraViewfinderOverlay';
 import { ThinLensAmbientOcclusion } from './ThinLensAmbientOcclusion';
-import { preloadFieldCameraAssets } from './thinLensFieldCameraAssets';
+import {
+  getFieldCameraLoadProgress,
+  preloadFieldCameraAssets,
+  subscribeFieldCameraLoadProgress,
+} from './thinLensFieldCameraAssets';
 import ThinLensWorld from './ThinLensWorld';
 import ThinLensSensorCanvas from './ThinLensSensorCanvas';
 import { THIN_LENS_BENCH_GL_PROPS } from './ThinLensWebGLSupport';
@@ -527,6 +549,8 @@ function BenchScene({
   setPan,
   setViewScale,
   eventRoot,
+  onReady,
+  onLoadProgress,
 }: {
   trees: readonly ThinLensTreeView[];
   cameraView: ThinLensCameraView;
@@ -544,8 +568,42 @@ function BenchScene({
   setPan: (x: number, z: number) => void;
   setViewScale: (scale: number) => void;
   eventRoot: RefObject<HTMLElement | null>;
+  onReady?: () => void;
+  onLoadProgress?: (progress: number, label: string) => void;
 }) {
-  const { camera } = useThree();
+  const { camera, gl, scene } = useThree();
+  const [worldReady, setWorldReady] = useState(false);
+  const onWorldReady = useCallback(() => {
+    onLoadProgress?.(0.7, 'Building scene');
+    setWorldReady(true);
+  }, [onLoadProgress]);
+  const onReadyRef = useRef(onReady);
+  const onProgressRef = useRef(onLoadProgress);
+  useEffect(() => {
+    onReadyRef.current = onReady;
+    onProgressRef.current = onLoadProgress;
+  }, [onLoadProgress, onReady]);
+
+  useEffect(() => {
+    if (!worldReady) return;
+    let cancelled = false;
+    const run = async () => {
+      onProgressRef.current?.(0.82, 'Compiling shaders');
+      try {
+        await gl.compileAsync(scene, camera);
+      } catch {
+        // First draw still compiles anything compileAsync skipped.
+      }
+      await waitAnimationFrames(2);
+      if (cancelled) return;
+      onProgressRef.current?.(1, 'Ready');
+      onReadyRef.current?.();
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [camera, gl, scene, worldReady]);
   const dragRef = useRef<ActiveDrag | null>(null);
   const panRef = useRef({ x: panX, z: panZ });
   const scaleRef = useRef(viewScale);
@@ -736,6 +794,7 @@ function BenchScene({
           focusDistance={focusDistance}
           onTreePointerDown={onTreePointerDown}
           onCameraPointerDown={onCameraPointerDown}
+          onContentReady={onWorldReady}
         />
       </Suspense>
       <EffectComposer
@@ -779,6 +838,33 @@ function ViewModeToggle({
       }}
     >
       {label}
+    </button>
+  );
+}
+
+function FieldCameraTouchShutter({
+  onShutter,
+}: {
+  onShutter: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label="Take photo"
+      className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex size-12 -translate-x-1/2 items-center justify-center rounded-full border-2 border-white/85 bg-white/15 shadow-md"
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onShutter();
+      }}
+    >
+      <span
+        className="size-8 rounded-full bg-white"
+      />
     </button>
   );
 }
@@ -850,8 +936,24 @@ export default function ThinLensDualCanvas({
   const benchRef = useRef<HTMLDivElement>(null);
   const firstPersonRef = useRef<HTMLDivElement>(null);
   const [shutterSignal, setShutterSignal] = useState(0);
+  const [photos, setPhotos] = useState<FieldCameraPhoto[]>([]);
+  const photosRef = useRef(photos);
+  const captureIndexRef = useRef(0);
+  const shutterBusyRef = useRef(false);
+  const coarsePointer = useMatchMedia('(pointer: coarse)');
+  const desktopLayout = useMatchMedia('(min-width: 768px)');
   const [assetsReady, setAssetsReady] = useState(false);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const [assetProgress, setAssetProgress] = useState(getFieldCameraLoadProgress);
+  const [sceneProgress, setSceneProgress] = useState({
+    progress: 0,
+    label: 'Building scene',
+  });
+  const [sensorReady, setSensorReady] = useState(false);
+  const [benchReady, setBenchReady] = useState(false);
+  const [pipReady, setPipReady] = useState(false);
+  const [overlayMounted, setOverlayMounted] = useState(true);
+  const [controlsHintDismissed, setControlsHintDismissed] = useState(false);
   const [afPick, setAfPick] = useState<FieldCameraAfPick | null>(null);
   const centerAutoFocusRef = useRef<(() => void) | null>(null);
   const registerCenterAutoFocus = useCallback((pickCenter: () => void) => {
@@ -867,6 +969,8 @@ export default function ThinLensDualCanvas({
       id: (current?.id ?? 0) + 1,
     }));
   }, []);
+
+  useEffect(() => subscribeFieldCameraLoadProgress(setAssetProgress), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -884,9 +988,89 @@ export default function ThinLensDualCanvas({
     };
   }, []);
 
-  const onShutter = useCallback(() => {
-    setShutterSignal((n) => n + 1);
+  const onSceneLoadProgress = useCallback((progress: number, label: string) => {
+    setSceneProgress((current) => (
+      progress >= current.progress ? { progress, label } : current
+    ));
   }, []);
+
+  const onSensorReady = useCallback(() => {
+    setSensorReady(true);
+    setSceneProgress({ progress: 1, label: 'Ready' });
+  }, []);
+  const onBenchReady = useCallback(() => {
+    setBenchReady(true);
+  }, []);
+  const onPipReady = useCallback(() => {
+    setPipReady(true);
+  }, []);
+
+  const sceneReady = viewMode === 'first'
+    ? sensorReady
+    : benchReady && pipReady;
+  const overlayFading = Boolean(assetsReady && !assetError && sceneReady);
+
+  useEffect(() => {
+    if (!overlayFading) return;
+    const hide = window.setTimeout(() => setOverlayMounted(false), 450);
+    return () => window.clearTimeout(hide);
+  }, [overlayFading]);
+
+  const handleViewModeChange = useCallback((mode: FieldCameraViewMode) => {
+    setSensorReady(false);
+    setBenchReady(false);
+    setPipReady(false);
+    setOverlayMounted(true);
+    setSceneProgress({ progress: 0, label: 'Building scene' });
+    onViewModeChange(mode);
+  }, [onViewModeChange]);
+
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
+
+  useEffect(() => () => {
+    for (const photo of photosRef.current) {
+      URL.revokeObjectURL(photo.url);
+    }
+  }, []);
+
+  const onShutter = useCallback(() => {
+    if (shutterBusyRef.current || overlayMounted || isPhotoSwipeOpen()) return;
+    shutterBusyRef.current = true;
+
+    const canvas = firstPersonRef.current?.querySelector('canvas');
+    const copied = canvas instanceof HTMLCanvasElement
+      ? copySensorCanvas(canvas)
+      : null;
+
+    setShutterSignal((n) => n + 1);
+
+    void (async () => {
+      const encodePromise = copied
+        ? encodeFieldCameraJpeg(copied)
+        : Promise.resolve(null);
+      try {
+        const [capture] = await Promise.all([
+          encodePromise,
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, FIELD_CAMERA_SHUTTER_EFFECT_MS);
+          }),
+        ]);
+        if (capture) {
+          captureIndexRef.current += 1;
+          const photo: FieldCameraPhoto = {
+            ...capture,
+            id: `field-camera-${captureIndexRef.current}`,
+            captureIndex: captureIndexRef.current,
+          };
+          setPhotos((current) => [photo, ...current]);
+        }
+      } finally {
+        shutterBusyRef.current = false;
+      }
+    })();
+  }, [overlayMounted]);
 
   const initialPan = useMemo(
     () => ({
@@ -993,7 +1177,7 @@ export default function ThinLensDualCanvas({
   }, [onCameraAimChange, onCameraHoverChange]);
 
   const locomotion = useFieldCameraLocomotion({
-    enabled: viewMode === 'first',
+    enabled: viewMode === 'first' && !overlayMounted,
     surfaceRef: firstPersonRef,
     barrelFrontX: camera.barrelFrontX,
     cameraLateralZ: camera.lateralZ,
@@ -1008,6 +1192,10 @@ export default function ThinLensDualCanvas({
     onFocalLengthNudge,
     apertureIndex,
     onApertureIndexChange,
+    shutterIndex,
+    onShutterIndexChange,
+    isoIndex,
+    onIsoIndexChange,
     focusMeters,
     onFocusMetersChange,
     onCenterAutoFocus,
@@ -1028,57 +1216,207 @@ export default function ThinLensDualCanvas({
     onFocusMetersChange,
   } as const;
 
-  if (!assetsReady) {
-    return (
-      <div
-        className="relative flex h-[min(78vh,720px)] min-h-[320px] w-full items-center justify-center overflow-hidden rounded-xl border border-border-color bg-[#14181f]"
-        aria-labelledby={summaryId}
-      >
-        <p
-          className="font-mono text-xs tracking-wide text-white/70"
-        >
-          {assetError ?? 'Loading meadow…'}
-        </p>
-      </div>
-    );
-  }
+  const overlayProgress = assetsReady
+    ? 0.62 + sceneProgress.progress * 0.38
+    : assetProgress.progress * 0.62;
+  const overlayLabel = assetError
+    ?? (assetsReady ? sceneProgress.label : assetProgress.label);
+  const loadingOverlay = overlayMounted ? (
+    <FieldCameraLoadingOverlay
+      progress={overlayProgress}
+      label={overlayLabel}
+      error={assetError}
+      fading={overlayFading}
+      onFaded={() => setOverlayMounted(false)}
+    />
+  ) : null;
+  const showControlsHint = !overlayMounted && !controlsHintDismissed;
+  const shutterLabel = FIELD_SHUTTER_LABELS[shutterIndex] ?? FIELD_SHUTTER_LABELS[0];
+  const iso = FIELD_ISO_STOPS[isoIndex] ?? FIELD_ISO_STOPS[0];
 
   if (viewMode === 'first') {
     return (
       <div
-        className="relative flex h-[min(78vh,720px)] min-h-[320px] w-full items-center justify-center overflow-hidden rounded-xl border border-border-color bg-black [container-type:size]"
+        className="flex w-full flex-col"
+      >
+        <div
+          className="relative flex h-[min(78vh,720px)] min-h-[320px] w-full items-stretch justify-start overflow-hidden rounded-xl border border-border-color bg-black [container-type:size]"
+          aria-labelledby={summaryId}
+          data-prevent-pull-refresh=""
+        >
+          <div
+            className="flex h-full w-full items-stretch justify-start md:gap-2 md:px-2"
+          >
+            {/**
+             * Column matches the 3:2 viewfinder width so the letterbox bar
+             * doesn’t spill past the live image. HUD height is reserved in
+             * the width calc so the frame + bar still fit the stage.
+             * Desktop always leaves a right rail so the first shot does not
+             * shove the live view sideways.
+             */}
+            <div
+              className="flex h-full max-h-full min-w-0 shrink-0 items-center"
+            >
+              <div
+                className="flex max-h-full flex-col"
+                style={{
+                  width: desktopLayout
+                    ? 'min(calc(100cqw - 9.5rem), calc((100cqh - 3.25rem) * 3 / 2))'
+                    : 'min(100cqw, calc((100cqh - 5.75rem) * 3 / 2))',
+                }}
+              >
+                <div
+                  ref={firstPersonRef}
+                  className="relative aspect-[3/2] w-full touch-none overflow-hidden bg-[#14181f]"
+                  style={{ touchAction: 'none' }}
+                  {...locomotion.surfaceHandlers}
+                  onPointerDown={(event) => {
+                    setControlsHintDismissed(true);
+                    locomotion.surfaceHandlers.onPointerDown(event);
+                  }}
+                >
+                  {assetsReady ? (
+                    <ThinLensSensorCanvas
+                      trees={trees}
+                      cameraView={camera}
+                      focalLength={focalLength}
+                      fNumber={fNumber}
+                      focusDistance={focusDistance}
+                      exposureBrightness={exposureBrightness}
+                      isoNoiseOpacity={isoGrain.opacity}
+                      isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
+                      onAutoFocusMeters={onFocusMetersChange}
+                      onAutoFocusPick={onAutoFocusPick}
+                      disableLeftButtonAutoFocus
+                      registerCenterAutoFocus={registerCenterAutoFocus}
+                      shutterSignal={shutterSignal}
+                      onReady={onSensorReady}
+                      onLoadProgress={onSceneLoadProgress}
+                    />
+                  ) : null}
+                  <FieldCameraViewfinderOverlay
+                    focalLength={focalLength}
+                    apertureFNumber={fNumber}
+                    focusMeters={focusMeters}
+                    shutterLabel={shutterLabel}
+                    iso={iso}
+                    exposureAdjustMode={locomotion.exposureAdjustMode}
+                    afPick={afPick}
+                    focusSettled={focusSettled}
+                  />
+                  {locomotion.stickVisual ? (
+                    <VirtualStick
+                      visual={locomotion.stickVisual}
+                      radius={locomotion.stickRadius}
+                    />
+                  ) : null}
+                  {coarsePointer ? (
+                    <FieldCameraTouchShutter
+                      onShutter={onShutter}
+                    />
+                  ) : null}
+                  {showControlsHint ? (
+                    <FieldCameraControlsHint
+                      coarsePointer={coarsePointer}
+                    />
+                  ) : null}
+                  <FieldCameraShutterOverlay
+                    signal={shutterSignal}
+                  />
+                </div>
+                <FieldCameraHud
+                  {...hudProps}
+                  variant="letterbox"
+                  leading={(
+                    <ViewModeToggle
+                      viewMode={viewMode}
+                      onViewModeChange={handleViewModeChange}
+                      placement="inline"
+                    />
+                  )}
+                />
+              </div>
+            </div>
+            {desktopLayout ? (
+              <div
+                className="h-full min-w-[8rem] flex-1 py-2"
+              >
+                <FieldCameraFilmstrip
+                  photos={photos}
+                  orientation="vertical"
+                />
+              </div>
+            ) : null}
+          </div>
+          {loadingOverlay}
+        </div>
+        {!desktopLayout && photos.length > 0 ? (
+          <FieldCameraFilmstrip
+            photos={photos}
+            orientation="horizontal"
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex w-full flex-col"
+    >
+      <div
+        className="relative h-[min(78vh,720px)] min-h-[320px] w-full overflow-hidden rounded-xl border border-border-color bg-[#9aa3b2]"
         aria-labelledby={summaryId}
         data-prevent-pull-refresh=""
       >
-        {/**
-         * Column matches the 3:2 viewfinder width so letterbox bars don’t
-         * spill past the live image. HUD height (~4.5rem) is reserved in
-         * the width calc so the frame + bars still fit the stage.
-         */}
         <div
-          className="flex max-h-full flex-col"
-          style={{
-            width: 'min(100cqw, calc((100cqh - 4.5rem) * 3 / 2))',
-          }}
+          ref={benchRef}
+          className="absolute inset-0"
         >
-          <FieldCameraHud
-            {...hudProps}
-            variant="letterbox"
-            slot="top"
-            leading={(
-              <ViewModeToggle
-                viewMode={viewMode}
-                onViewModeChange={onViewModeChange}
-                placement="inline"
+          {assetsReady ? (
+            <Canvas
+              orthographic
+              shadows
+              dpr={[1, 1.25]}
+              gl={THIN_LENS_BENCH_GL_PROPS}
+              style={{ touchAction: 'none', width: '100%', height: '100%' }}
+              onCreated={({ gl }) => {
+                gl.setClearColor('#5a7388', 1);
+                gl.shadowMap.enabled = true;
+                gl.shadowMap.type = PCFShadowMap;
+                gl.shadowMap.autoUpdate = false;
+                gl.shadowMap.needsUpdate = true;
+              }}
+            >
+              <BenchScene
+                trees={trees}
+                cameraView={camera}
+                focalLength={focalLength}
+                fNumber={fNumber}
+                focusDistance={focusDistance}
+                panX={panX}
+                panZ={panZ}
+                viewScale={viewScale}
+                lookY={ISO_LOOK_Y_DEFAULT}
+                yaw={viewYaw}
+                tilt={viewTilt}
+                onTreeMove={onTreeMove}
+                onCameraMove={onCameraMove}
+                setPan={setPan}
+                setViewScale={setViewScale}
+                eventRoot={benchRef}
+                onReady={onBenchReady}
+                onLoadProgress={onSceneLoadProgress}
               />
-            )}
-          />
-          <div
-            ref={firstPersonRef}
-            className="relative aspect-[3/2] w-full touch-none overflow-hidden bg-[#14181f]"
-            style={{ touchAction: 'none' }}
-            {...locomotion.surfaceHandlers}
-          >
+            </Canvas>
+          ) : null}
+        </div>
+
+        <div
+          className="pointer-events-none absolute right-2 top-2 z-20 w-[min(34%,220px)] overflow-hidden rounded-lg border border-white/25 bg-[#14181f] shadow-lg"
+          style={{ aspectRatio: SENSOR_PANEL_ASPECT }}
+        >
+          {assetsReady ? (
             <ThinLensSensorCanvas
               trees={trees}
               cameraView={camera}
@@ -1088,141 +1426,54 @@ export default function ThinLensDualCanvas({
               exposureBrightness={exposureBrightness}
               isoNoiseOpacity={isoGrain.opacity}
               isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
-              onAutoFocusMeters={onFocusMetersChange}
-              onAutoFocusPick={onAutoFocusPick}
-              disableRightButtonAutoFocus
-              registerCenterAutoFocus={registerCenterAutoFocus}
-              shutterSignal={shutterSignal}
+              pointerEvents="none"
+              onReady={onPipReady}
+              onLoadProgress={onSceneLoadProgress}
             />
-            <FieldCameraViewfinderOverlay
-              focalLength={focalLength}
-              apertureFNumber={fNumber}
-              afPick={afPick}
-              focusSettled={focusSettled}
-            />
-            {locomotion.stickVisual ? (
-              <VirtualStick
-                visual={locomotion.stickVisual}
-                radius={locomotion.stickRadius}
-              />
-            ) : null}
-            {!locomotion.pointerLocked ? (
-              <div
-                className="pointer-events-none absolute inset-0 z-10 flex items-end justify-center pb-3"
-              >
-                <span
-                  className="rounded bg-black/55 px-2 py-1 font-mono text-[10px] text-white/80 sm:text-[11px]"
-                >
-                  Click to look · Right-click to focus · Left-click shutter when locked
-                </span>
-              </div>
-            ) : null}
-          </div>
-          <FieldCameraHud
-            {...hudProps}
-            variant="letterbox"
-            slot="bottom"
-          />
+          ) : null}
+          <p
+            className="pointer-events-none absolute bottom-1 left-2 right-2 text-[10px] font-medium tracking-wide text-white/55"
+          >
+            Live view
+          </p>
         </div>
-      </div>
-    );
-  }
 
-  return (
-    <div
-      className="relative h-[min(78vh,720px)] min-h-[320px] w-full overflow-hidden rounded-xl border border-border-color bg-[#9aa3b2]"
-      aria-labelledby={summaryId}
-      data-prevent-pull-refresh=""
-    >
-      <div
-        ref={benchRef}
-        className="absolute inset-0"
-      >
-        <Canvas
-          orthographic
-          shadows
-          dpr={[1, 1.25]}
-          gl={THIN_LENS_BENCH_GL_PROPS}
-          style={{ touchAction: 'none', width: '100%', height: '100%' }}
-          onCreated={({ gl }) => {
-            gl.setClearColor('#5a7388', 1);
-            gl.shadowMap.enabled = true;
-            gl.shadowMap.type = PCFShadowMap;
-            gl.shadowMap.autoUpdate = false;
-            gl.shadowMap.needsUpdate = true;
-          }}
-        >
-          <BenchScene
-            trees={trees}
-            cameraView={camera}
-            focalLength={focalLength}
-            fNumber={fNumber}
-            focusDistance={focusDistance}
-            panX={panX}
-            panZ={panZ}
-            viewScale={viewScale}
-            lookY={ISO_LOOK_Y_DEFAULT}
-            yaw={viewYaw}
-            tilt={viewTilt}
-            onTreeMove={onTreeMove}
-            onCameraMove={onCameraMove}
-            setPan={setPan}
-            setViewScale={setViewScale}
-            eventRoot={benchRef}
-          />
-        </Canvas>
-      </div>
-
-      <div
-        className="pointer-events-none absolute right-2 top-2 z-20 w-[min(34%,220px)] overflow-hidden rounded-lg border border-white/25 bg-[#14181f] shadow-lg"
-        style={{ aspectRatio: SENSOR_PANEL_ASPECT }}
-      >
-        <ThinLensSensorCanvas
-          trees={trees}
-          cameraView={camera}
-          focalLength={focalLength}
-          fNumber={fNumber}
-          focusDistance={focusDistance}
-          exposureBrightness={exposureBrightness}
-          isoNoiseOpacity={isoGrain.opacity}
-          isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
-          pointerEvents="none"
+        <ViewModeToggle
+          viewMode={viewMode}
+          onViewModeChange={handleViewModeChange}
         />
-        <p
-          className="pointer-events-none absolute bottom-1 left-2 right-2 text-[10px] font-medium tracking-wide text-white/55"
-        >
-          Live view
-        </p>
+        <PlaygroundCameraControls
+          className="bottom-28 left-2"
+          onRaise={raiseCamera}
+          onLower={lowerCamera}
+          onTurnLeft={turnCameraLeft}
+          onTurnRight={turnCameraRight}
+          onTiltUp={tiltCameraUp}
+          onTiltDown={tiltCameraDown}
+          onReset={resetCameraAim}
+        />
+        <BenchViewPanel
+          className="bottom-28 right-2"
+          open={benchViewOpen}
+          onToggle={() => setBenchViewOpen((value) => !value)}
+          onTurnLeft={turnViewLeft}
+          onTurnRight={turnViewRight}
+          onSteeper={tiltViewSteeper}
+          onShallower={tiltViewShallower}
+          onReset={resetViewPose}
+        />
+        <FieldCameraHud
+          {...hudProps}
+          variant="strip"
+        />
+        {loadingOverlay}
       </div>
-
-      <ViewModeToggle
-        viewMode={viewMode}
-        onViewModeChange={onViewModeChange}
-      />
-      <PlaygroundCameraControls
-        className="bottom-28 left-2"
-        onRaise={raiseCamera}
-        onLower={lowerCamera}
-        onTurnLeft={turnCameraLeft}
-        onTurnRight={turnCameraRight}
-        onTiltUp={tiltCameraUp}
-        onTiltDown={tiltCameraDown}
-        onReset={resetCameraAim}
-      />
-      <BenchViewPanel
-        className="bottom-28 right-2"
-        open={benchViewOpen}
-        onToggle={() => setBenchViewOpen((value) => !value)}
-        onTurnLeft={turnViewLeft}
-        onTurnRight={turnViewRight}
-        onSteeper={tiltViewSteeper}
-        onShallower={tiltViewShallower}
-        onReset={resetViewPose}
-      />
-      <FieldCameraHud
-        {...hudProps}
-        variant="strip"
-      />
+      {photos.length > 0 ? (
+        <FieldCameraFilmstrip
+          photos={photos}
+          orientation="horizontal"
+        />
+      ) : null}
     </div>
   );
 }

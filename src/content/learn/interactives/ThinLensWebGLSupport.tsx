@@ -10,6 +10,12 @@ export const THIN_LENS_GL_PROPS = {
   failIfMajorPerformanceCaveat: false,
 };
 
+/** Sensor live view — keep the last frame so the shutter can copy it. */
+export const THIN_LENS_SENSOR_GL_PROPS = {
+  ...THIN_LENS_GL_PROPS,
+  preserveDrawingBuffer: true,
+};
+
 /** Bench has no post stack — MSAA cleans up thin grass / FOV edges. */
 export const THIN_LENS_BENCH_GL_PROPS = {
   ...THIN_LENS_GL_PROPS,

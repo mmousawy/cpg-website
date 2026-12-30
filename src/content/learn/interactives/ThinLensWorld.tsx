@@ -29,6 +29,8 @@ import {
   ShaderMaterial,
   SphereGeometry,
   SRGBColorSpace,
+  UniformsLib,
+  UniformsUtils,
   Vector3,
   type Group,
 } from 'three';
@@ -83,6 +85,7 @@ import {
   GRASS_RADIUS_MAX_M,
   GRASS_RADIUS_MID_M,
   GRASS_RADIUS_WIDE_M,
+  GRASS_FADE_START,
   grassViewRadiusScene,
 } from './thinLensGrassPlacement';
 import { THIN_LENS_GRASS_TEXTURE_GLSL } from './thinLensGrassShaderChunks';
@@ -166,6 +169,8 @@ export type ThinLensWorldProps = {
   exposureBrightness?: number;
   onTreePointerDown?: (id: TreeId, event: ThreeEvent<PointerEvent>) => void;
   onCameraPointerDown?: (event: ThreeEvent<PointerEvent>) => void;
+  /** Fires once grass maps and forest GLBs are in the scene. */
+  onContentReady?: () => void;
 };
 
 for (const url of TREE_MODEL_URLS) {
@@ -1454,10 +1459,13 @@ function GrassBlades({
       depthWrite: true,
       alphaToCoverage: bench,
       fog: true,
+      /** Lights uniform block so the renderer wires shadow maps in. */
+      lights: true,
       polygonOffset: true,
       polygonOffsetFactor: -0.35,
       polygonOffsetUnits: -1,
       uniforms: {
+        ...UniformsUtils.clone(UniformsLib.lights),
         uTime: { value: 0 },
         uGain: { value: 1 },
         uSunDir: sunDirectionUniform,
@@ -1528,6 +1536,7 @@ function GrassBlades({
       varying vec3 vTint;
 
       #include <fog_pars_vertex>
+      #include <shadowmap_pars_vertex>
 
       ${THIN_LENS_GRASS_TEXTURE_GLSL}
       ${THIN_LENS_TERRAIN_MESH_GLSL}
@@ -1608,9 +1617,8 @@ function GrassBlades({
           alive = 0.0;
         }
         float patchRing = horizDist / max(uGrassRadius, 1.0);
-        float distM = horizDist / ${WORLD_UNITS_PER_METER.toFixed(3)};
-        float radiusM = uGrassRadius / ${WORLD_UNITS_PER_METER.toFixed(3)};
-        float edgeFade = (1.0 - smoothstep(0.58, 1.0, patchRing));
+        float edgeFade =
+          1.0 - smoothstep(${GRASS_FADE_START.toFixed(2)}, 0.97, patchRing);
         float lawnRing = max(abs(worldXZ.x), abs(worldXZ.y)) / THIN_LENS_GRASS_HALF;
         edgeFade *= 1.0 - smoothstep(0.78, 1.0, lawnRing);
 
@@ -1629,18 +1637,17 @@ function GrassBlades({
         float alpine = smoothstep(95.0, 245.0, terrainY);
         edgeFade *= 1.0 - alpine * 0.82;
 
+        /** Smooth radial fade; clump noise only lightly raggeds the edge. */
         vec2 clumpCell = floor(worldXZ * 0.38);
         vec3 clumpNoise = texture2D(uNoiseTexture, clumpCell * 0.0042).rgb;
         float clump = clumpNoise.r * 0.62 + clumpNoise.g * 0.38;
-        float colorLod = 1.0 - smoothstep(radiusM * 0.72, radiusM * 1.04, distM);
-        float densLod = 1.0 - smoothstep(radiusM * 0.84, radiusM * 1.06, distM);
         float ragged = clamp(
-          colorLod * edgeFade + (clump - 0.5) * 0.10 * (1.0 - colorLod * edgeFade),
+          edgeFade + (clump - 0.5) * 0.05 * (1.0 - edgeFade),
           0.0,
           1.0
         );
         float densFade = clamp(
-          densLod * edgeFade + (clump - 0.5) * 0.08 * (1.0 - densLod * edgeFade),
+          edgeFade * (1.0 - smoothstep(0.86, 1.0, clump)),
           0.0,
           1.0
         );
@@ -1788,6 +1795,9 @@ function GrassBlades({
         }
         vWorldPos = world;
         vWorldNormal = normalize(basis * normal);
+        #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+          vDirectionalShadowCoord[0] = directionalShadowMatrix[0] * vec4(world, 1.0);
+        #endif
 
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -1812,6 +1822,11 @@ function GrassBlades({
       varying vec3 vTint;
 
       #include <fog_pars_fragment>
+      #include <common>
+      /** getShadowMask() reads this; the renderer binds it per-draw. */
+      uniform bool receiveShadow;
+      #include <shadowmap_pars_fragment>
+      #include <shadowmask_pars_fragment>
 
       ${CLOUD_SHADOW_GLSL}
 
@@ -1843,7 +1858,7 @@ function GrassBlades({
           ? normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]))
           : normalize(cameraPosition - vWorldPos);
         float ndl = abs(dot(n, sunD));
-        float sun = 0.50 + ndl * 0.32;
+        float sun = 0.44 + ndl * 0.30;
         sun = mix(sun, sun + 0.04, t);
 
         float bladeEdge = mix(0.9, 1.0, clamp(vWidth, 0.0, 1.0));
@@ -1854,7 +1869,9 @@ function GrassBlades({
 
         float cloudSh = thinLensCloudShadow(vWorldPos.xz, uCloudTime);
         cloudSh = mix(cloudSh, 1.0, 0.28);
-        col *= sun * uGain * cloudSh;
+        /** Tree/terrain shadow map; blades keep generous ambient in shade. */
+        float worldSh = mix(getShadowMask(), 1.0, 0.34);
+        col *= sun * uGain * cloudSh * worldSh;
 
         float towardSun = clamp(dot(-viewDir, sunD), 0.0, 1.0);
         float sunGate = smoothstep(0.12, 0.78, towardSun);
@@ -1867,13 +1884,13 @@ function GrassBlades({
         float sssAlign = clamp(dot(-viewDir, transLight), 0.0, 1.0);
         float sss = pow(sssAlign, 2.4) * mix(0.32, 1.0, sunGate);
         float thin = mix(0.28, 1.0, t) * mix(0.55, 1.0, 1.0 - clamp(vWidth, 0.0, 1.0));
-        sss *= thin * cloudSh * nearSpec;
+        sss *= thin * cloudSh * worldSh * nearSpec;
         col += col * vec3(1.12, 1.22, 0.62) * sss * 0.42;
 
         vec3 meadowGround = sRGBTransferEOTF(
           vec4(texture2D(uGroundAlbedo, vWorldPos.xz * 0.0026).rgb, 1.0)
         ).rgb;
-        meadowGround *= uGain * mix(0.9, 1.0, cloudSh);
+        meadowGround *= uGain * mix(0.9, 1.0, cloudSh) * worldSh;
         float toGround = 1.0 - smoothstep(0.04, 0.94, vPatchFade);
         col = mix(col, meadowGround, toGround * 0.88);
 
@@ -1905,6 +1922,7 @@ function GrassBlades({
       premultipliedAlpha: true,
       alphaToCoverage: bench,
       fog: true,
+      lights: true,
       polygonOffset: true,
       polygonOffsetFactor: -0.35,
       polygonOffsetUnits: -1,
@@ -1939,6 +1957,8 @@ function GrassBlades({
       mesh.renderOrder = renderOrder;
       /** Blades are not solid sun blockers for the lens-flare occlusion ray. */
       mesh.userData.skipSunOcclusion = true;
+      /** Blades darken under tree / terrain shadows but never cast them. */
+      mesh.receiveShadow = true;
       const matrices = mesh.instanceMatrix.array as Float32Array;
       for (let i = 0; i < GRASS_INSTANCE_BUFFER; i += 1) {
         const o = i * 16;
@@ -2319,6 +2339,13 @@ function CloudShadowClock() {
   return null;
 }
 
+/** Build the meadow height maps and grass textures before the first canvas frame. */
+export function warmThinLensWorldGeometry() {
+  getTerrainMeshHeightTextures();
+  getMeadowGroundAlbedoTexture();
+  getGrassAlbedoTexture();
+}
+
 export default function ThinLensWorld({
   mode,
   trees,
@@ -2329,12 +2356,17 @@ export default function ThinLensWorld({
   exposureBrightness = 1,
   onTreePointerDown,
   onCameraPointerDown,
+  onContentReady,
 }: ThinLensWorldProps) {
   const rootRef = useRef<Group>(null);
   const isBench = mode === 'bench';
   const lightIntensity = Math.max(0.05, exposureBrightness);
   const sunKey = (isBench ? 2.35 : 2.05) * lightIntensity;
   const aimQuat = usePlaygroundAimQuat(camera.yaw, camera.pitch);
+  /** Assets preload before mount, so the scene counts as ready on first frame. */
+  useEffect(() => {
+    onContentReady?.();
+  }, [onContentReady]);
 
   return (
     <group
