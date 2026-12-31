@@ -1,6 +1,6 @@
 /**
  * Grass view radius and a screen-space visibility test. Blades wrap in world
- * space around the player; zoom lengthens the radius and the shader culls
+ * space around the player; zoom lengthens the fade radius and the shader culls
  * anything outside the current view.
  */
 
@@ -14,47 +14,35 @@ import {
   WORLD_UNITS_PER_METER,
 } from './thinLensSceneShared';
 
-/** Inner live wrap at 16 mm — keeps the near lawn dense. */
-export const GRASS_RADIUS_WIDE_M = 68;
-/** Mid clipmap ring — fixed wrap so zoom can reveal farther blades in place. */
-export const GRASS_RADIUS_MID_M = 136;
-/** Cap so a 300 mm crop still fills without covering the whole lawn. */
-export const GRASS_RADIUS_MAX_M = 240;
+/** Cap so a long crop still fills without covering the whole lawn. */
+export const GRASS_RADIUS_MAX_M = 160;
 /**
- * Fade-start share of the live radius. Blades reach full density at 82% of
- * the radius and fade out smoothly, so nothing renders past the crop.
+ * Live fade radius at 16 mm. Zoom grows this toward the wrap cap so farther
+ * blades stay in place and become visible instead of sliding.
  */
-export const GRASS_FADE_START = 0.68;
-/** Bench wrap matches the live wide radius so the iso lawn stays dense. */
-export const GRASS_RADIUS_BENCH_M = GRASS_RADIUS_WIDE_M;
-export const GRASS_SCREEN_MARGIN = 1.55;
-/** Share of live instances locked to the wide wrap. */
-export const GRASS_CLIPMAP_INNER_SHARE = 0.58;
-/** Share of live instances locked to the mid wrap. Remainder use the max wrap. */
-export const GRASS_CLIPMAP_MID_SHARE = 0.25;
+export const GRASS_FADE_WIDE_M = 104;
+/**
+ * Fade-start share of the live radius. Blades dissolve over a long band
+ * so the lawn edge does not pop against the ground.
+ */
+export const GRASS_FADE_START = 0.52;
+/** Tight NDC pad so blades stay in camera space without popping at the frame. */
+export const GRASS_SCREEN_MARGIN = 1.06;
 
 const _viewProj = new Matrix4();
 
-export function grassViewRadiusScene(focalLength: number, bench: boolean): number {
-  if (bench) return GRASS_RADIUS_BENCH_M * WORLD_UNITS_PER_METER;
+export function grassViewRadiusScene(focalLength: number): number {
   const wide = Math.max(FOCAL_LENGTH_LIMITS.min, 1);
   const scale = Math.max(focalLength, wide) / wide;
-  const meters = Math.min(GRASS_RADIUS_MAX_M, GRASS_RADIUS_WIDE_M * scale);
+  const meters = Math.min(GRASS_RADIUS_MAX_M, GRASS_FADE_WIDE_M * scale);
   return meters * WORLD_UNITS_PER_METER;
 }
 
 /**
- * Wrap half-extent for a live instance. Zoom changes fade radius only —
- * these wraps stay put so blades do not slide when focal length changes.
+ * Wrap half-extent for live instances. Zoom changes fade radius only —
+ * this wrap stays put so blades do not slide when focal length changes.
  */
-export function grassClipmapWrapHalfScene(hashX: number, bench: boolean): number {
-  if (bench) return GRASS_RADIUS_BENCH_M * WORLD_UNITS_PER_METER;
-  if (hashX < GRASS_CLIPMAP_INNER_SHARE) {
-    return GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER;
-  }
-  if (hashX < GRASS_CLIPMAP_INNER_SHARE + GRASS_CLIPMAP_MID_SHARE) {
-    return GRASS_RADIUS_MID_M * WORLD_UNITS_PER_METER;
-  }
+export function grassWrapHalfScene(): number {
   return GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER;
 }
 

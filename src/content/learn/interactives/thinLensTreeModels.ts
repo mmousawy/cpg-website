@@ -124,6 +124,9 @@ const FOREST_PROP_DEFS: readonly ForestPropDef[] = [
   { url: '/learn/models/landscape-boulder-01.glb', kind: 'rock', heightMin: 0.08, heightMax: 0.28, weight: 1.5 },
 ];
 
+export const FIELD_FOREST_SCATTER_SEED = 0x7e3a91c2;
+export const FIELD_FOREST_SCATTER_COUNT = 64;
+
 const SWAYING_TREE_URLS = new Set<string>(
   FOREST_PROP_DEFS.filter((def) => def.kind === 'tree').map((def) => def.url),
 );

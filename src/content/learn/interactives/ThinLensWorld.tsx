@@ -8,7 +8,15 @@
 
 import { useGLTF } from '@react-three/drei';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import {
   AmbientLight,
   BackSide,
@@ -33,6 +41,7 @@ import {
   UniformsUtils,
   Vector3,
   type Group,
+  type Object3D,
 } from 'three';
 
 import {
@@ -41,6 +50,7 @@ import {
   cloudLayoutSeedUniform,
   cloudShadowTimeUniform,
   ensureCloudLayoutSeed,
+  getCloudShadowMapUniform,
   sunDayFactorUniform,
   sunDirectionUniform,
   thinLensSunDirection,
@@ -80,20 +90,19 @@ import {
   type TreeId,
 } from './thinLensSceneShared';
 import {
-  GRASS_CLIPMAP_INNER_SHARE,
-  GRASS_CLIPMAP_MID_SHARE,
-  GRASS_RADIUS_MAX_M,
-  GRASS_RADIUS_MID_M,
-  GRASS_RADIUS_WIDE_M,
   GRASS_FADE_START,
+  GRASS_SCREEN_MARGIN,
   grassViewRadiusScene,
+  grassWrapHalfScene,
 } from './thinLensGrassPlacement';
 import { THIN_LENS_GRASS_TEXTURE_GLSL } from './thinLensGrassShaderChunks';
+import { THIN_LENS_MEADOW_GROUND_SAMPLE_GLSL } from './thinLensMeadowGroundSample';
 import {
   loadGrassFieldTextures,
   type GrassFieldTextures,
 } from './thinLensGrassTextures';
 import {
+  getCloudShadowTexture,
   getGrassAlbedoTexture,
   getMeadowGroundAlbedoTexture,
 } from './thinLensMeadowTextures';
@@ -118,12 +127,20 @@ import {
   THIN_LENS_TERRAIN_MESH_GLSL,
 } from './thinLensTerrainMesh';
 import {
+  FIELD_FOREST_SCATTER_COUNT,
+  FIELD_FOREST_SCATTER_SEED,
   TREE_MODEL_URLS,
   buildRandomForestPoses,
+  isSwayingForestTree,
   modelUrlForTreeId,
   type ForestTreePose,
   type TreeModelUrl,
 } from './thinLensTreeModels';
+import {
+  cloneMeshMaterials,
+  setObjectBenchHighlight,
+  stepBenchHighlightAmount,
+} from './thinLensBenchHighlight';
 
 /** Sky sphere radius — far past the meadow / slab so the dome reads as distant. */
 const SKY_SPHERE_RADIUS = 14000;
@@ -169,6 +186,13 @@ export type ThinLensWorldProps = {
   exposureBrightness?: number;
   onTreePointerDown?: (id: TreeId, event: ThreeEvent<PointerEvent>) => void;
   onCameraPointerDown?: (event: ThreeEvent<PointerEvent>) => void;
+  /** Shared meadow scatter (bench drags update this in the parent). */
+  forestPoses?: readonly ForestTreePose[];
+  /** Bench third-person: prop key, tree id, or `camera`. */
+  interactionHighlight?: string | null;
+  onPropPointerOver?: (id: string) => void;
+  onPropPointerOut?: (id: string) => void;
+  onPropPointerDown?: (id: string, event: ThreeEvent<PointerEvent>) => void;
   /** Fires once grass maps and forest GLBs are in the scene. */
   onContentReady?: () => void;
 };
@@ -192,6 +216,7 @@ function useScaledTreeClone(
     const scale = height / Math.max(size.y, 1e-3);
     clone.scale.setScalar(scale);
     clone.position.set(0, -box.min.y * scale, 0);
+    cloneMeshMaterials(clone);
     clone.traverse((obj) => {
       const mesh = obj as Mesh;
       if (!mesh.isMesh) return;
@@ -202,6 +227,29 @@ function useScaledTreeClone(
   }, [castShadow, height, scene, url]);
 }
 
+/** Fade the bench hover glow on a mounted object (see thinLensBenchHighlight). */
+function useBenchObjectHighlight(
+  rootRef: RefObject<Object3D | null>,
+  highlighted: boolean,
+  enabled: boolean,
+) {
+  const amountRef = useRef(0);
+  useFrame((_, delta) => {
+    const root = rootRef.current;
+    if (!root || !enabled) return;
+    const next = stepBenchHighlightAmount(amountRef.current, highlighted, delta);
+    if (next === amountRef.current) return;
+    amountRef.current = next;
+    setObjectBenchHighlight(root, next);
+  });
+  useLayoutEffect(() => {
+    if (enabled) return;
+    const root = rootRef.current;
+    amountRef.current = 0;
+    if (root) setObjectBenchHighlight(root, 0);
+  }, [enabled, rootRef]);
+}
+
 function GlbTree({
   url,
   worldX,
@@ -210,11 +258,14 @@ function GlbTree({
   height,
   rotationY = 0,
   interactive = false,
+  highlighted = false,
   castShadow = true,
   /** Rocks / shrubs / snags stay planted; only trees sway. */
   sway = true,
   rootRef,
   onPointerDown,
+  onPointerOver,
+  onPointerOut,
 }: {
   url: TreeModelUrl;
   worldX: number;
@@ -223,18 +274,36 @@ function GlbTree({
   height: number;
   rotationY?: number;
   interactive?: boolean;
+  highlighted?: boolean;
   castShadow?: boolean;
   sway?: boolean;
   rootRef?: (group: Group | null) => void;
   onPointerDown?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOver?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOut?: (event: ThreeEvent<PointerEvent>) => void;
 }) {
   const clone = useScaledTreeClone(url, height, castShadow);
+  const highlightAmountRef = useRef(0);
   const rootLocalRef = useRef<Group | null>(null);
   const swayRef = useRef<Group>(null);
   const phase = worldX * 0.031 + lateralZ * 0.027;
   const elapsedRef = useRef(0);
 
   useFrame((_, delta) => {
+    if (interactive) {
+      const next = stepBenchHighlightAmount(
+        highlightAmountRef.current,
+        highlighted,
+        delta,
+      );
+      if (next !== highlightAmountRef.current) {
+        highlightAmountRef.current = next;
+        setObjectBenchHighlight(clone, next);
+      }
+    } else if (highlightAmountRef.current !== 0) {
+      highlightAmountRef.current = 0;
+      setObjectBenchHighlight(clone, 0);
+    }
     if (!sway) return;
     const node = swayRef.current;
     const root = rootLocalRef.current;
@@ -262,6 +331,8 @@ function GlbTree({
       position={[worldX, worldY, lateralZ]}
       rotation={[0, rotationY, 0]}
       onPointerDown={interactive ? onPointerDown : undefined}
+      onPointerOver={interactive ? onPointerOver : undefined}
+      onPointerOut={interactive ? onPointerOut : undefined}
     >
       <group
         ref={swayRef}
@@ -271,15 +342,18 @@ function GlbTree({
         />
       </group>
       {interactive ? (
-        <mesh
-          position={[0, height / 2, 0]}
-          visible={false}
-        >
-          <cylinderGeometry
-            args={[22, 22, height, 8]}
-          />
-          <meshBasicMaterial />
-        </mesh>
+        <>
+          <mesh
+            position={[0, height / 2, 0]}
+            visible={false}
+            userData={{ skipFocusPick: true }}
+          >
+            <cylinderGeometry
+              args={[22, 22, height, 8]}
+            />
+            <meshBasicMaterial />
+          </mesh>
+        </>
       ) : null}
     </group>
   );
@@ -288,11 +362,17 @@ function GlbTree({
 function TreeMesh3D({
   tree,
   interactive,
+  highlighted,
   onPointerDown,
+  onPointerOver,
+  onPointerOut,
 }: {
   tree: ThinLensTreeView;
   interactive: boolean;
+  highlighted?: boolean;
   onPointerDown?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOver?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOut?: (event: ThreeEvent<PointerEvent>) => void;
 }) {
   const worldY = GROUND_Y + terrainOffsetY(tree.worldX, tree.lateralZ);
   return (
@@ -303,8 +383,11 @@ function TreeMesh3D({
       lateralZ={tree.lateralZ}
       height={tree.height || TREE_DISPLAY_HEIGHT}
       interactive={interactive}
+      highlighted={highlighted}
       sway={false}
       onPointerDown={onPointerDown}
+      onPointerOver={onPointerOver}
+      onPointerOut={onPointerOut}
     />
   );
 }
@@ -378,13 +461,25 @@ function ForestModelInstances({
 
 function ForestTrees({
   interactiveTrees,
+  forestPoses: forestPosesProp,
+  benchInteractive,
+  interactionHighlight,
+  onPropPointerDown,
+  onPropPointerOver,
+  onPropPointerOut,
 }: {
   interactiveTrees: readonly ThinLensTreeView[];
+  forestPoses?: readonly ForestTreePose[];
+  benchInteractive?: boolean;
+  interactionHighlight?: string | null;
+  onPropPointerDown?: (id: string, event: ThreeEvent<PointerEvent>) => void;
+  onPropPointerOver?: (id: string) => void;
+  onPropPointerOut?: (id: string) => void;
 }) {
-  const poses = useMemo(
+  const posesInternal = useMemo(
     () => buildRandomForestPoses({
-      seed: 0x7e3a91c2,
-      count: 64,
+      seed: FIELD_FOREST_SCATTER_SEED,
+      count: FIELD_FOREST_SCATTER_COUNT,
       groundY: GROUND_Y,
       keepOut: interactiveTrees.map((t) => ({
         worldX: t.worldX,
@@ -395,6 +490,7 @@ function ForestTrees({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+  const poses = forestPosesProp ?? posesInternal;
 
   const posesByUrl = useMemo(() => {
     const grouped = new Map<TreeModelUrl, ForestTreePose[]>();
@@ -404,6 +500,43 @@ function ForestTrees({
     }
     return grouped;
   }, [poses]);
+
+  if (benchInteractive && onPropPointerDown) {
+    return (
+      <group>
+        {poses.map((pose) => (
+          <Suspense
+            key={pose.key}
+            fallback={null}
+          >
+            <GlbTree
+              url={pose.url}
+              worldX={pose.worldX}
+              worldY={pose.worldY}
+              lateralZ={pose.lateralZ}
+              height={pose.height}
+              rotationY={pose.rotationY}
+              interactive
+              highlighted={interactionHighlight === pose.key}
+              sway={isSwayingForestTree(pose.url)}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                onPropPointerDown(pose.key, event);
+              }}
+              onPointerOver={(event) => {
+                event.stopPropagation();
+                onPropPointerOver?.(pose.key);
+              }}
+              onPointerOut={(event) => {
+                event.stopPropagation();
+                onPropPointerOut?.(pose.key);
+              }}
+            />
+          </Suspense>
+        ))}
+      </group>
+    );
+  }
 
   return (
     <group>
@@ -423,28 +556,46 @@ function ForestTrees({
 }
 
 /**
- * Aim quaternion: local −X (barrel look) → playground yaw/pitch.
- * Geometry for the body + frustum is authored in that local frame.
+ * Aim quaternion: local −X (barrel look) → playground yaw/pitch, then roll
+ * around the look axis. Geometry for the body + frustum is authored in that
+ * local frame.
  */
-function usePlaygroundAimQuat(yaw: number, pitch: number) {
+function usePlaygroundAimQuat(yaw: number, pitch: number, roll: number) {
   return useMemo(() => {
     const look = new Vector3();
     playgroundLookDirection(yaw, pitch, look);
-    return new Quaternion().setFromUnitVectors(new Vector3(-1, 0, 0), look);
-  }, [pitch, yaw]);
+    const aim = new Quaternion().setFromUnitVectors(new Vector3(-1, 0, 0), look);
+    if (roll !== 0) {
+      aim.premultiply(new Quaternion().setFromAxisAngle(look, roll));
+    }
+    return aim;
+  }, [pitch, roll, yaw]);
 }
 
 function CameraBody({
   camera,
   interactive,
+  highlighted,
   onPointerDown,
+  onPointerOver,
+  onPointerOut,
   hideForSensor,
 }: {
   camera: ThinLensCameraView;
   interactive: boolean;
+  highlighted?: boolean;
   onPointerDown?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOver?: (event: ThreeEvent<PointerEvent>) => void;
+  onPointerOut?: (event: ThreeEvent<PointerEvent>) => void;
   hideForSensor: boolean;
 }) {
+  const bodyGroupRef = useRef<Group>(null);
+  useBenchObjectHighlight(
+    bodyGroupRef,
+    highlighted ?? false,
+    interactive && !hideForSensor,
+  );
+
   if (hideForSensor) return null;
 
   const {
@@ -477,7 +628,11 @@ function CameraBody({
 
   return (
     <group
+      ref={bodyGroupRef}
+      userData={{ skipBenchAimPick: true }}
       onPointerDown={interactive ? onPointerDown : undefined}
+      onPointerOver={interactive ? onPointerOver : undefined}
+      onPointerOut={interactive ? onPointerOut : undefined}
     >
       {/* Body */}
       <mesh
@@ -848,7 +1003,9 @@ function FovFrustum({
   if (!visible) return null;
 
   return (
-    <group>
+    <group
+      userData={{ skipBenchAimPick: true }}
+    >
       <mesh
         geometry={volumeGeometry}
         material={volumeMaterial}
@@ -1141,6 +1298,26 @@ function getWorldTerrainGeometry(): BufferGeometry {
   return worldTerrainGeometry;
 }
 
+/**
+ * Slope lighting from the live sun, scaled against a flat lawn so gentle
+ * meadow rolls and lee faces actually read. Open ground stays near 1.
+ */
+const THIN_LENS_HILL_SHADE_GLSL = /* glsl */ `
+float thinLensHillShade(vec3 n, vec3 sun) {
+  n = normalize(n);
+  if (n.y < 0.0) n = -n;
+  sun = normalize(sun);
+  float ndl = clamp(dot(n, sun), 0.0, 1.0);
+  float lawn = max(sun.y, 0.2);
+  float rel = ndl / lawn;
+  float shade = mix(1.0, rel, 0.72);
+  float steep = clamp(1.0 - n.y, 0.0, 1.0);
+  float lee = clamp(1.0 - rel, 0.0, 1.0);
+  shade *= mix(1.0, 0.82, lee * smoothstep(0.02, 0.22, steep));
+  return clamp(shade, 0.58, 1.18);
+}
+`;
+
 /** Meadow top + deep earth cuboid so the grid reads as a tall pedestal. */
 function Ground() {
   const terrainGeometry = useMemo(() => getWorldTerrainGeometry(), []);
@@ -1165,6 +1342,7 @@ function Ground() {
       uSunDir: sunDirectionUniform,
       uCloudTime: cloudShadowTimeUniform,
       uCloudSeed: cloudLayoutSeedUniform,
+      uCloudMap: getCloudShadowMapUniform(),
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
@@ -1252,11 +1430,26 @@ function Ground() {
     const withClouds = mat.onBeforeCompile?.bind(mat);
     mat.onBeforeCompile = (shader, renderer) => {
       withClouds?.(shader, renderer);
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `#include <common>
+varying vec3 vHillWorldNormal;`,
+        )
+        .replace(
+          '#include <defaultnormal_vertex>',
+          /* glsl */ `#include <defaultnormal_vertex>
+vHillWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+        );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           'varying vec3 vCloudWorldPos;',
           /* glsl */ `varying vec3 vCloudWorldPos;
+varying vec3 vHillWorldNormal;
 uniform sampler2D uGroundAlbedo;
+uniform vec3 uSunDir;
+${THIN_LENS_MEADOW_GROUND_SAMPLE_GLSL}
+${THIN_LENS_HILL_SHADE_GLSL}
 float tlHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -1286,18 +1479,18 @@ float tlNoise(vec2 p) {
   float rib = tlNoise(vec2(side * 0.012, along * 0.00125) - 1.4);
   diffuseColor.rgb *= mix(1.0, mix(0.9, 1.06, run), crest * 0.32);
   diffuseColor.rgb *= mix(1.0, mix(0.88, 1.1, rib), crest * crest * 0.28);
-  vec3 genA = sRGBTransferEOTF(vec4(texture2D(uGroundAlbedo, xz * 0.0026).rgb, 1.0)).rgb;
-  vec3 genB = sRGBTransferEOTF(vec4(texture2D(uGroundAlbedo, xz * 0.011 + vec2(0.37, 0.19)).rgb, 1.0)).rgb;
-  vec3 genC = sRGBTransferEOTF(vec4(texture2D(uGroundAlbedo, xz * 0.027 + vec2(0.11, 0.53)).rgb, 1.0)).rgb;
-  vec3 gen = mix(mix(genA, genB, 0.46), genC, 0.24);
+  vec3 gen = thinLensMeadowGroundAlbedo(xz);
   float meadowAmt = 1.0 - crest * 0.88;
   diffuseColor.rgb = mix(diffuseColor.rgb, gen, 0.58 * meadowAmt);
+  diffuseColor.rgb *= thinLensHillShade(vHillWorldNormal, uSunDir);
 }`,
         );
       shader.uniforms.uGroundAlbedo = { value: getMeadowGroundAlbedoTexture() };
+      shader.uniforms.uSunDir = sunDirectionUniform;
+      shader.uniforms.uCloudMap = getCloudShadowMapUniform();
     };
     mat.customProgramCacheKey = () =>
-      'thinLensMeadowGround-gen-v2-cloud-v40';
+      'thinLensMeadowGround-gen-v7-soft-slow-clouds';
     mat.needsUpdate = true;
     return mat;
   }, []);
@@ -1328,8 +1521,6 @@ float tlNoise(vec2 p) {
  * Zoom lengthens radius without tying blade positions to camera tilt or yaw.
  */
 const GRASS_INSTANCE_BUFFER = 96_000;
-/** Drawn instances — lower on iso bench (second canvas in the playground). */
-const GRASS_DRAW_BENCH = 68_000;
 const GRASS_DRAW_SENSOR = 96_000;
 /** ~0.35–0.45 m at tree scale — meadow lawn, not reed height. */
 const GRASS_BLADE_HEIGHT = TREE_DISPLAY_HEIGHT * (0.38 / 10);
@@ -1343,7 +1534,7 @@ const GRASS_WIDTH_FROM_HEIGHT = 0.72;
 const GRASS_CARD_PAD = 1.38;
 const GRASS_EMBED = 0.22;
 /** Keep distant cards from collapsing into sparkling 1px stairs. */
-const GRASS_MIN_BLADE_PX = 2.28;
+const GRASS_MIN_BLADE_PX = 2.64;
 
 function grassHash(i: number): number {
   const n = Math.sin(i * 127.1 + 311.7) * 43758.5453123;
@@ -1397,13 +1588,10 @@ function createGrassBladeGeometry(
 /** Player-centered radius; only cells in the current camera frustum are drawn. */
 function GrassField({
   exposure,
-  bench,
   cameraView,
   focalLength,
 }: {
   exposure: number;
-  /** Iso bench needs a lift; live view must not wash out under aperture gain. */
-  bench: boolean;
   cameraView: ThinLensCameraView;
   focalLength: number;
 }) {
@@ -1424,7 +1612,6 @@ function GrassField({
   return (
     <GrassBlades
       exposure={exposure}
-      bench={bench}
       cameraView={cameraView}
       focalLength={focalLength}
       maps={maps}
@@ -1434,13 +1621,11 @@ function GrassField({
 
 function GrassBlades({
   exposure,
-  bench,
   cameraView,
   focalLength,
   maps,
 }: {
   exposure: number;
-  bench: boolean;
   cameraView: ThinLensCameraView;
   focalLength: number;
   maps: GrassFieldTextures;
@@ -1457,7 +1642,7 @@ function GrassBlades({
       side: DoubleSide,
       transparent: false,
       depthWrite: true,
-      alphaToCoverage: bench,
+      alphaToCoverage: false,
       fog: true,
       /** Lights uniform block so the renderer wires shadow maps in. */
       lights: true,
@@ -1471,6 +1656,7 @@ function GrassBlades({
         uSunDir: sunDirectionUniform,
         uCloudTime: cloudShadowTimeUniform,
         uCloudSeed: cloudLayoutSeedUniform,
+        uCloudMap: getCloudShadowMapUniform(),
         uHeightMap: { value: heightMap },
         uValleyHeightMap: { value: meshHeights.valleyHeightMap },
         uRangeRingHeightMap: { value: meshHeights.rangeRingHeightMap },
@@ -1485,16 +1671,8 @@ function GrassBlades({
         uHeightNoiseAmplitude: { value: 0.26 },
         uMaxBendAngle: grassBendAngleUniform,
         uPlayerXZ: { value: new Vector3() },
-        uGrassRadius: { value: grassViewRadiusScene(focalLength, bench) },
-        uWideRadius: { value: GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER },
-        uMidRadius: { value: GRASS_RADIUS_MID_M * WORLD_UNITS_PER_METER },
-        uOuterRadius: { value: GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER },
-        uPatchHalf: {
-          value: bench
-            ? grassViewRadiusScene(focalLength, true)
-            : GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER,
-        },
-        uBench: { value: bench ? 1 : 0 },
+        uGrassRadius: { value: grassViewRadiusScene(focalLength) },
+        uWrapHalf: { value: grassWrapHalfScene() },
         uGroundY: { value: GROUND_Y },
         uViewportHeight: { value: 1 },
         uMinBladePx: { value: GRASS_MIN_BLADE_PX },
@@ -1515,11 +1693,7 @@ function GrassBlades({
       uniform sampler2D uNoiseTexture;
       uniform vec3 uPlayerXZ;
       uniform float uGrassRadius;
-      uniform float uWideRadius;
-      uniform float uMidRadius;
-      uniform float uOuterRadius;
-      uniform float uPatchHalf;
-      uniform float uBench;
+      uniform float uWrapHalf;
       uniform float uGroundY;
       uniform float uViewportHeight;
       uniform float uMinBladePx;
@@ -1532,6 +1706,7 @@ function GrassBlades({
       varying float vCardPad;
       varying vec2 vBladeUv;
       varying vec3 vWorldNormal;
+      varying vec3 vTerrainNormal;
       varying vec3 vWorldPos;
       varying vec3 vTint;
 
@@ -1567,42 +1742,21 @@ function GrassBlades({
         );
       }
 
-      vec3 grassBladeColor(float variety) {
-        vec3 straw = vec3(0.43, 0.42, 0.30);
-        vec3 olive = vec3(0.32, 0.41, 0.29);
-        vec3 lush = vec3(0.27, 0.42, 0.30);
-        float t = clamp(variety, 0.0, 1.0);
-        vec3 c = t < 0.5
-          ? mix(straw, olive, t * 2.0)
-          : mix(olive, lush, (t - 0.5) * 2.0);
-        float l = dot(c, vec3(0.299, 0.587, 0.114));
-        return mix(vec3(l), c, 0.82);
+      bool grassPointInView(vec3 worldPos) {
+        vec4 clip = projectionMatrix * (viewMatrix * vec4(worldPos, 1.0));
+        if (clip.w <= 1.0e-5) return false;
+        vec3 ndc = clip.xyz / clip.w;
+        if (ndc.z < -1.15 || ndc.z > 1.15) return false;
+        float margin = ${GRASS_SCREEN_MARGIN.toFixed(2)};
+        return abs(ndc.x) <= margin && abs(ndc.y) <= margin;
       }
 
       void main() {
         vH = uv.y;
         vec2 hash = instanceMatrix[3].xz;
-        vec2 wrapHash = hash;
-        float wrapHalf = uPatchHalf;
-        float ringMin = 0.0;
-        if (uBench < 0.5) {
-          float innerShare = ${GRASS_CLIPMAP_INNER_SHARE.toFixed(2)};
-          float midShare = ${GRASS_CLIPMAP_MID_SHARE.toFixed(2)};
-          if (hash.x < innerShare) {
-            wrapHalf = uWideRadius;
-            wrapHash = vec2(hash.x / innerShare, hash.y);
-          } else if (hash.x < innerShare + midShare) {
-            wrapHalf = uMidRadius;
-            wrapHash = vec2((hash.x - innerShare) / midShare, hash.y);
-            ringMin = uWideRadius * 0.92;
-          } else {
-            wrapHalf = uOuterRadius;
-            wrapHash = vec2((hash.x - innerShare - midShare) / max(1.0 - innerShare - midShare, 0.001), hash.y);
-            ringMin = uMidRadius * 0.92;
-          }
-        }
+        float wrapHalf = uWrapHalf;
         float wrapSize = max(wrapHalf * 2.0, 1.0);
-        vec2 slotXZ = (wrapHash - 0.5) * wrapSize;
+        vec2 slotXZ = (hash - 0.5) * wrapSize;
         vec2 worldXZ = grassWrapWorldXZ(slotXZ, uPlayerXZ.xz, wrapSize);
         vec4 bladeSeed = grassWorldSeed(worldXZ);
 
@@ -1613,9 +1767,6 @@ function GrassBlades({
 
         vec2 rel = worldXZ - uPlayerXZ.xz;
         float horizDist = length(rel);
-        if (ringMin > 0.0 && horizDist < ringMin) {
-          alive = 0.0;
-        }
         float patchRing = horizDist / max(uGrassRadius, 1.0);
         float edgeFade =
           1.0 - smoothstep(${GRASS_FADE_START.toFixed(2)}, 0.97, patchRing);
@@ -1623,15 +1774,15 @@ function GrassBlades({
         edgeFade *= 1.0 - smoothstep(0.78, 1.0, lawnRing);
 
         vec4 meshSample = thinLensTerrainMeshSample(worldXZ);
+        vTerrainNormal = meshSample.yzw;
         float terrainY = meshSample.x;
-        vec4 rootView = viewMatrix * vec4(worldXZ.x, uGroundY + terrainY, worldXZ.y, 1.0);
-        vec4 rootClip = projectionMatrix * rootView;
-        if (rootClip.w > 1.0e-5) {
-          vec2 ndc = rootClip.xy / rootClip.w;
-          if (abs(ndc.x) > 1.55 || abs(ndc.y) > 1.62) {
-            alive = 0.0;
-          }
-        } else {
+        vec3 rootPos = vec3(worldXZ.x, uGroundY + terrainY, worldXZ.y);
+        vec3 tipPos = rootPos + vec3(
+          0.0,
+          ${GRASS_BLADE_HEIGHT.toFixed(4)} * GRASS_SCALE_MAX,
+          0.0
+        );
+        if (!grassPointInView(rootPos) && !grassPointInView(tipPos)) {
           alive = 0.0;
         }
         float alpine = smoothstep(95.0, 245.0, terrainY);
@@ -1647,7 +1798,7 @@ function GrassBlades({
           1.0
         );
         float densFade = clamp(
-          edgeFade * (1.0 - smoothstep(0.86, 1.0, clump)),
+          edgeFade * (1.0 - smoothstep(0.92, 1.0, clump)),
           0.0,
           1.0
         );
@@ -1668,19 +1819,19 @@ function GrassBlades({
           vCardPad = 1.0;
           vBladeUv = vec2(0.0);
           vWorldNormal = vec3(0.0, 1.0, 0.0);
+          vTerrainNormal = vec3(0.0, 1.0, 0.0);
           vWorldPos = vec3(0.0);
           vTint = vec3(0.0);
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
 
-        float colorField = grassBladeVariety(worldXZ);
-        vTint = grassBladeColor(colorField);
+        float colorField = mix(0.48, grassBladeVariety(worldXZ), 0.28);
+        vTint = vec3(colorField);
         float h0Early = bladeSeed.y;
         float h1Early = bladeSeed.z;
         float h2Early = bladeSeed.w;
-        vBladeShade = 0.97 + h1Early * 0.08;
-        vTint *= 0.98 + h2Early * 0.05;
+        vBladeShade = 0.98 + h1Early * 0.04;
         vDepthLayer = h2Early;
         vBladeUv = uv;
         vCardPad = ${GRASS_CARD_PAD};
@@ -1701,10 +1852,10 @@ function GrassBlades({
         float bladeT = h0 * 0.55 + pow(h1, 1.35) * 0.45;
         float bladeJitter = 0.72 + h2 * 0.56;
         float span = GRASS_SCALE_MAX - GRASS_SCALE_MIN;
-        float distScale = mix(0.82, 1.0, smoothstep(0.0, 0.70, densFade));
+        float distScale = mix(0.90, 1.0, smoothstep(0.0, 0.55, densFade));
         float sy = clamp(
           (GRASS_SCALE_MIN + bladeT * span * bladeJitter * (0.82 + heightModifier))
-            * mix(0.86, 1.0, smoothstep(0.08, 0.86, densFade))
+            * mix(0.92, 1.0, smoothstep(0.08, 0.72, densFade))
             * distScale
             * mix(1.0, 0.42, alpine),
           GRASS_SCALE_MIN * 0.08,
@@ -1787,7 +1938,7 @@ function GrassBlades({
         float bladeWorldW = ${GRASS_BLADE_BASE_WIDTH} * sy * widthMul;
         float bladePx = bladeWorldW / max(worldPerPx, 1.0e-5);
         float widen = max(1.0, uMinBladePx / max(bladePx, 1.0e-3));
-        widen = mix(1.0, widen, max(densFade, 0.62));
+        widen = mix(1.0, widen, max(densFade, 0.78));
         if (widen > 1.0) {
           vec3 widened = worldBase + fromBase * vec3(widen, 1.0, widen);
           world = mix(world, widened, 0.92);
@@ -1818,6 +1969,7 @@ function GrassBlades({
       varying float vCardPad;
       varying vec2 vBladeUv;
       varying vec3 vWorldNormal;
+      varying vec3 vTerrainNormal;
       varying vec3 vWorldPos;
       varying vec3 vTint;
 
@@ -1829,6 +1981,8 @@ function GrassBlades({
       #include <shadowmask_pars_fragment>
 
       ${CLOUD_SHADOW_GLSL}
+      ${THIN_LENS_MEADOW_GROUND_SAMPLE_GLSL}
+      ${THIN_LENS_HILL_SHADE_GLSL}
 
       void main() {
         float t = smoothstep(0.0, 1.0, vH);
@@ -1842,14 +1996,23 @@ function GrassBlades({
         coverage *= smoothstep(0.0, 0.96, vPatchFade);
         if (coverage < 0.02) discard;
 
-        vec3 bladeGen = texture2D(uGrassAlbedo, vWorldPos.xz * 0.018).rgb;
-        vec3 grainGen = texture2D(uGrassAlbedo, vWorldPos.xz * 0.047 + vec2(0.29, 0.13)).rgb;
-        vec3 tint = mix(vTint, bladeGen, 0.48);
-        tint = mix(tint, grainGen, 0.18 + t * 0.1);
-        vec3 col = sRGBTransferEOTF(vec4(tint, 1.0)).rgb;
-        col *= mix(0.86, 0.96, pow(t, 0.85));
-        col *= vBladeShade;
-        col *= mix(0.80, 1.0, smoothstep(0.0, 0.38, t));
+        /**
+         * Blade albedo follows the same meadow sample as the ground. Height
+         * only lifts a desaturated tip so the lawn color stays on the shaft.
+         */
+        vec3 groundAlbedo = thinLensMeadowGroundAlbedo(vWorldPos.xz);
+        vec3 grainGen = sRGBTransferEOTF(
+          vec4(texture2D(uGrassAlbedo, vWorldPos.xz * 0.047 + vec2(0.29, 0.13)).rgb, 1.0)
+        ).rgb;
+        float grainL = dot(grainGen, vec3(0.299, 0.587, 0.114));
+        grainGen = mix(vec3(grainL), grainGen, 0.32);
+        vec3 tipAlbedo = mix(groundAlbedo, grainGen, 0.10);
+        float tipL = dot(tipAlbedo, vec3(0.299, 0.587, 0.114));
+        tipAlbedo = mix(vec3(tipL), tipAlbedo, 0.58);
+        tipAlbedo *= mix(0.98, 1.05, clamp(vTint.x, 0.0, 1.0));
+        vec3 albedo = mix(groundAlbedo, tipAlbedo, smoothstep(0.10, 1.0, t));
+        albedo *= mix(0.94, 1.0, t);
+        albedo *= vBladeShade;
 
         vec3 n = normalize(vWorldNormal);
         vec3 sunD = normalize(uSunDir);
@@ -1858,20 +2021,21 @@ function GrassBlades({
           ? normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]))
           : normalize(cameraPosition - vWorldPos);
         float ndl = abs(dot(n, sunD));
-        float sun = 0.44 + ndl * 0.30;
-        sun = mix(sun, sun + 0.04, t);
+        float sun = 0.50 + ndl * 0.22;
 
-        float bladeEdge = mix(0.9, 1.0, clamp(vWidth, 0.0, 1.0));
-        col *= mix(1.0, bladeEdge, smoothstep(0.25, 0.9, t) * 0.45);
+        float bladeEdge = mix(0.92, 1.0, clamp(vWidth, 0.0, 1.0));
+        albedo *= mix(1.0, bladeEdge, smoothstep(0.25, 0.9, t) * 0.28);
 
-        float stack = 0.94 + vDepthLayer * 0.12;
-        col *= mix(1.0, stack, smoothstep(0.35, 0.95, t) * 0.35);
+        float stack = 0.96 + vDepthLayer * 0.06;
+        albedo *= mix(1.0, stack, smoothstep(0.35, 0.95, t) * 0.22);
 
         float cloudSh = thinLensCloudShadow(vWorldPos.xz, uCloudTime);
-        cloudSh = mix(cloudSh, 1.0, 0.28);
-        /** Tree/terrain shadow map; blades keep generous ambient in shade. */
-        float worldSh = mix(getShadowMask(), 1.0, 0.34);
-        col *= sun * uGain * cloudSh * worldSh;
+        cloudSh = mix(cloudSh, 1.0, 0.08);
+        /** Tree shadow map; fill-lit lawn stays readable in shade. */
+        float worldSh = mix(getShadowMask(), 1.0, 0.54);
+        float hillShade = thinLensHillShade(vTerrainNormal, sunD);
+        float groundLight = 0.92 + 0.18 * clamp(sunD.y, 0.0, 1.0);
+        vec3 col = albedo * sun * uGain * cloudSh * worldSh * groundLight * hillShade;
 
         float towardSun = clamp(dot(-viewDir, sunD), 0.0, 1.0);
         float sunGate = smoothstep(0.12, 0.78, towardSun);
@@ -1885,14 +2049,11 @@ function GrassBlades({
         float sss = pow(sssAlign, 2.4) * mix(0.32, 1.0, sunGate);
         float thin = mix(0.28, 1.0, t) * mix(0.55, 1.0, 1.0 - clamp(vWidth, 0.0, 1.0));
         sss *= thin * cloudSh * worldSh * nearSpec;
-        col += col * vec3(1.12, 1.22, 0.62) * sss * 0.42;
+        col += col * vec3(1.02, 1.03, 0.96) * sss * 0.08;
 
-        vec3 meadowGround = sRGBTransferEOTF(
-          vec4(texture2D(uGroundAlbedo, vWorldPos.xz * 0.0026).rgb, 1.0)
-        ).rgb;
-        meadowGround *= uGain * mix(0.9, 1.0, cloudSh) * worldSh;
+        vec3 meadowGround = groundAlbedo * groundLight * uGain * mix(0.76, 1.0, cloudSh) * worldSh * hillShade;
         float toGround = 1.0 - smoothstep(0.04, 0.94, vPatchFade);
-        col = mix(col, meadowGround, toGround * 0.88);
+        col = mix(col, meadowGround, toGround * 0.72);
 
         /**
          * Pass 0 writes the solid core so CoC depth matches the blade.
@@ -1920,7 +2081,7 @@ function GrassBlades({
       transparent: true,
       depthWrite: false,
       premultipliedAlpha: true,
-      alphaToCoverage: bench,
+      alphaToCoverage: false,
       fog: true,
       lights: true,
       polygonOffset: true,
@@ -1934,7 +2095,7 @@ function GrassBlades({
       },
     });
     return fringe;
-  }, [bench, material]);
+  }, [material]);
 
   useLayoutEffect(() => {
     /**
@@ -1943,13 +2104,12 @@ function GrassBlades({
      * blades sit next to the Lambert meadow in both canvases.
      */
     const exposureSoft = 0.78 + 0.18 * Math.max(0.5, Math.min(1.35, exposure));
-    const viewBias = bench ? 0.98 : 0.96;
-    material.uniforms.uGain!.value = exposureSoft * viewBias;
-  }, [bench, exposure, material]);
+    material.uniforms.uGain!.value = exposureSoft;
+  }, [exposure, material]);
 
   const grassMeshes = useMemo(() => {
     const geometry = createGrassBladeGeometry();
-    const drawCount = bench ? GRASS_DRAW_BENCH : GRASS_DRAW_SENSOR;
+    const drawCount = GRASS_DRAW_SENSOR;
     const makeMesh = (mat: ShaderMaterial, renderOrder: number) => {
       const mesh = new InstancedMesh(geometry, mat, GRASS_INSTANCE_BUFFER);
       mesh.count = drawCount;
@@ -1957,7 +2117,7 @@ function GrassBlades({
       mesh.renderOrder = renderOrder;
       /** Blades are not solid sun blockers for the lens-flare occlusion ray. */
       mesh.userData.skipSunOcclusion = true;
-      /** Blades darken under tree / terrain shadows but never cast them. */
+      /** Blades darken under tree shadows but never cast them. */
       mesh.receiveShadow = true;
       const matrices = mesh.instanceMatrix.array as Float32Array;
       for (let i = 0; i < GRASS_INSTANCE_BUFFER; i += 1) {
@@ -1977,20 +2137,18 @@ function GrassBlades({
     const fringe = makeMesh(fringeMaterial, 3);
     fringe.instanceMatrix = core.instanceMatrix;
     return { core, fringe };
-  }, [material, fringeMaterial, bench]);
+  }, [material, fringeMaterial]);
 
   const scene = useThree((state) => state.scene);
   const viewportHeight = useThree((state) => state.size.height * state.viewport.dpr);
-  const grassRadius = grassViewRadiusScene(focalLength, bench);
-  const grassDrawCap = bench ? GRASS_DRAW_BENCH : GRASS_DRAW_SENSOR;
+  const grassRadius = grassViewRadiusScene(focalLength);
+  const grassDrawCap = GRASS_DRAW_SENSOR;
 
   useFrame(() => {
     material.uniforms.uTime!.value = cloudShadowTimeUniform.value;
     material.uniforms.uViewportHeight!.value = Math.max(1, viewportHeight);
     material.uniforms.uGrassRadius!.value = grassRadius;
-    material.uniforms.uPatchHalf!.value = bench
-      ? grassRadius
-      : GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER;
+    material.uniforms.uWrapHalf!.value = grassWrapHalfScene();
     material.uniforms.uWindDirection!.value = thinLensWindHeading();
     const player = material.uniforms.uPlayerXZ!.value as Vector3;
     const view = cameraViewRef.current;
@@ -2093,6 +2251,10 @@ function SkyFillLights({
 }
 
 const _shadowCamForward = new Vector3();
+const _shadowLook = new Vector3();
+const _shadowSnapX = new Vector3();
+const _shadowSnapY = new Vector3();
+const _shadowSnapOrigin = new Vector3();
 
 /**
  * Iso bench: fit the shadow map to the ground you can see, plus enough
@@ -2111,17 +2273,43 @@ function benchShadowExtent(camera: ThreeOrthographicCamera): number {
   return clamp(groundReach * 1.22 + casterMargin, 480, 2200);
 }
 
+/**
+ * Keep the ortho on whole shadow texels so walking does not crawl the
+ * contact edges across the meadow.
+ */
+function snapDirectionalShadow(light: DirectionalLight, mapSize: number) {
+  const cam = light.shadow.camera;
+  light.updateMatrixWorld();
+  light.target.updateMatrixWorld();
+  cam.updateMatrixWorld();
+  _shadowSnapX.setFromMatrixColumn(cam.matrixWorld, 0);
+  _shadowSnapY.setFromMatrixColumn(cam.matrixWorld, 1);
+  _shadowSnapOrigin.setFromMatrixPosition(cam.matrixWorld);
+  const texelX = (cam.right - cam.left) / mapSize;
+  const texelY = (cam.top - cam.bottom) / mapSize;
+  const dx = _shadowSnapOrigin.dot(_shadowSnapX);
+  const dy = _shadowSnapOrigin.dot(_shadowSnapY);
+  const ox = Math.round(dx / texelX) * texelX - dx;
+  const oy = Math.round(dy / texelY) * texelY - dy;
+  light.position.addScaledVector(_shadowSnapX, ox).addScaledVector(_shadowSnapY, oy);
+  light.target.position.addScaledVector(_shadowSnapX, ox).addScaledVector(_shadowSnapY, oy);
+  light.updateMatrixWorld();
+  light.target.updateMatrixWorld();
+}
+
 /** Key sunlight — direction follows the sky sun wave; frustum tracks the look area. */
 function SunLight({
   intensity,
   aimX,
   aimZ,
+  aimYaw,
   bench,
   focalLength,
 }: {
   intensity: number;
   aimX: number;
   aimZ: number;
+  aimYaw: number;
   bench: boolean;
   focalLength: number;
 }) {
@@ -2134,14 +2322,13 @@ function SunLight({
     ? clamp((focalLength - FOCAL_LENGTH_LIMITS.min) / flSpan, 0, 1)
     : 0;
   /**
-   * Live view keeps the ortho on the ground around the camera so the map
-   * is not spent on empty distance. Depth is fitted to that window so a
-   * few centimetres of bias is enough to stop acne without lifting the
-   * contact off the stump.
+   * Live view keeps the ortho on the ground in front of the lens so each
+   * texel stays small. Zoom tightens the window with the narrower crop.
    */
-  const liveExtent = clamp(1180 - flT * 460, 680, 1180);
-  const mapSize = 2048;
-  const shadowRadius = bench ? 0.7 : 1.15;
+  const liveExtent = WORLD_UNITS_PER_METER * (38 + (1 - flT) * 22);
+  const liveLookDepth = WORLD_UNITS_PER_METER * (14 + (1 - flT) * 18);
+  const mapSize = 4096;
+  const shadowRadius = bench ? 2.4 : 3.4;
   const shadowStrength = bench ? 0.62 : 0.84;
   /** Along-light slop before the contact shadow starts. ~2.5 cm. */
   const contactSlop = 0.22;
@@ -2156,8 +2343,13 @@ function SunLight({
       ? benchShadowExtent(viewCamera)
       : liveExtent;
     /** Bench centres on the subject. Live view looks just ahead on the ground. */
-    const lookDepth = bench ? 0 : 180 + shadowExtent * 0.15;
-    const focusX = aimX - lookDepth;
+    let focusX = aimX;
+    let focusZ = aimZ;
+    if (!bench) {
+      playgroundLookDirection(aimYaw, 0, _shadowLook);
+      focusX += _shadowLook.x * liveLookDepth;
+      focusZ += _shadowLook.z * liveLookDepth;
+    }
     const sun = sunDirectionUniform.value;
     const dist = 2400;
     light.intensity = intensity;
@@ -2165,9 +2357,9 @@ function SunLight({
     light.position.set(
       focusX + sun.x * dist,
       GROUND_Y + sun.y * dist,
-      aimZ + sun.z * dist,
+      focusZ + sun.z * dist,
     );
-    light.target.position.set(focusX, GROUND_Y, aimZ);
+    light.target.position.set(focusX, GROUND_Y, focusZ);
     light.target.updateMatrixWorld();
     const cam = light.shadow.camera;
     const horiz = Math.hypot(sun.x, sun.z) || 0.75;
@@ -2180,11 +2372,14 @@ function SunLight({
     cam.top = shadowExtent;
     cam.bottom = -shadowExtent;
     cam.updateProjectionMatrix();
+    snapDirectionalShadow(light, mapSize);
     const span = Math.max(cam.far - cam.near, 1);
     light.shadow.bias = -contactSlop / span;
-    light.shadow.normalBias = 0.05;
+    light.shadow.normalBias = 0.04;
     light.shadow.radius = shadowRadius;
-    const shadowKey = `${focusX.toFixed(2)}:${aimZ.toFixed(2)}:${shadowExtent.toFixed(2)}:${intensity.toFixed(3)}`;
+    const snappedX = light.target.position.x;
+    const snappedZ = light.target.position.z;
+    const shadowKey = `${snappedX.toFixed(3)}:${snappedZ.toFixed(3)}:${shadowExtent.toFixed(2)}:${intensity.toFixed(3)}`;
     if (shadowKey !== lastShadowKey.current) {
       lastShadowKey.current = shadowKey;
       gl.shadowMap.needsUpdate = true;
@@ -2199,7 +2394,7 @@ function SunLight({
       color="#fff1d6"
       shadow-mapSize={[mapSize, mapSize]}
       shadow-bias={-0.0001}
-      shadow-normalBias={0.05}
+      shadow-normalBias={0.04}
       shadow-radius={shadowRadius}
       shadow-intensity={shadowStrength}
       shadow-camera-left={-liveExtent}
@@ -2219,13 +2414,21 @@ function skyDomeFragmentShader(bench: boolean): string {
       uniform vec3 uSunDir;
       uniform vec3 uCameraPos;
       uniform float uGroundY;
+      uniform mat4 uInvProjection;
+      uniform mat4 uCameraWorld;
       varying float vElev;
-      varying vec3 vWorldPos;
+      varying vec4 vClipPos;
 
       ${CLOUD_SHADOW_GLSL}
 
       void main() {
-        vec3 d = normalize(vWorldPos - uCameraPos);
+        // Per-pixel camera ray from clip space. Interpolated sky-sphere
+        // directions facet the wide-angle sun into a plus at mesh junctions.
+        vec2 ndc = vClipPos.xy / max(vClipPos.w, 1e-6);
+        vec4 nearH = uInvProjection * vec4(ndc, -1.0, 1.0);
+        vec4 farH = uInvProjection * vec4(ndc, 1.0, 1.0);
+        vec3 dView = normalize(farH.xyz / farH.w - nearH.xyz / nearH.w);
+        vec3 d = normalize(mat3(uCameraWorld) * dView);
         vec3 sun = normalize(uSunDir);
         float day = clamp(sun.y * 1.55, 0.0, 1.0);
         vec3 zenith = mix(vec3(0.28, 0.36, 0.58), vec3(0.46, 0.68, 0.96), day);
@@ -2237,9 +2440,16 @@ function skyDomeFragmentShader(bench: boolean): string {
 
         float mu = max(dot(d, sun), 0.0);
         vec3 sunWarm = mix(vec3(1.0, 0.78, 0.48), vec3(1.0, 0.98, 0.94), day);
-        float diskW = max(fwidth(mu) * 10.0, 0.00022);
+        // Slightly wider AA so the disk does not leave a hard SMAA ring.
+        float diskW = max(fwidth(mu) * 14.0, 0.00032);
         float disk = smoothstep(0.99948 - diskW, 0.99948, mu);
+        // Angular aureole + long skirt: scales with zoom and is hidden by trees.
+        float sunAng = acos(clamp(mu, 0.0, 1.0));
+        float aureole = exp(-sunAng * sunAng / (2.0 * 0.072 * 0.072));
+        float skirt = exp(-sunAng * 3.8);
+        float halo = aureole * 0.36 + skirt * 0.12;
         col += disk * 1.22 * sunWarm;
+        col += halo * sunWarm;
 
         vec4 clouds = thinLensCloudSkyMarch(uCameraPos, d, sun, uTime);
         col = mix(col, clouds.rgb, clouds.a);
@@ -2267,19 +2477,21 @@ function SkyDome({ exposure, bench }: { exposure: number; bench: boolean }) {
       uTime: cloudShadowTimeUniform,
       uSunDir: sunDirectionUniform,
       uCloudSeed: cloudLayoutSeedUniform,
+      uCloudMap: getCloudShadowMapUniform(),
       uCameraPos: { value: new Vector3() },
       uGroundY: { value: GROUND_Y },
+      uInvProjection: { value: new Matrix4() },
+      uCameraWorld: { value: new Matrix4() },
     },
     vertexShader: /* glsl */ `
       varying float vElev;
-      varying vec3 vWorldPos;
+      varying vec4 vClipPos;
       void main() {
         vec3 n = normalize(position);
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vWorldPos = worldPos.xyz;
         vElev = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         gl_Position.z = gl_Position.w - 1e-4;
+        vClipPos = gl_Position;
       }
     `,
     fragmentShader: skyDomeFragmentShader(bench),
@@ -2300,6 +2512,15 @@ function SkyDome({ exposure, bench }: { exposure: number; bench: boolean }) {
     if (u?.value instanceof Vector3) {
       u.value.copy(camera.position);
     }
+    camera.updateMatrixWorld();
+    const invProjection = shaderMaterial.uniforms.uInvProjection;
+    if (invProjection?.value instanceof Matrix4) {
+      invProjection.value.copy(camera.projectionMatrixInverse);
+    }
+    const cameraWorld = shaderMaterial.uniforms.uCameraWorld;
+    if (cameraWorld?.value instanceof Matrix4) {
+      cameraWorld.value.copy(camera.matrixWorld);
+    }
   });
 
   return (
@@ -2309,21 +2530,29 @@ function SkyDome({ exposure, bench }: { exposure: number; bench: boolean }) {
       position={[0, GROUND_Y, 0]}
       frustumCulled={false}
       renderOrder={-1000}
-      userData={{ skipFocusPick: true }}
+      userData={{ skipFocusPick: true, skyDome: true }}
     />
   );
 }
 
 function ShadowTreeSync({
   trees,
+  forestPoses,
+  camera,
 }: {
   trees: readonly ThinLensTreeView[];
+  forestPoses?: readonly ForestTreePose[];
+  camera: ThinLensCameraView;
 }) {
   const gl = useThree((state) => state.gl);
-  const key = trees.map((tree) => `${tree.id}:${tree.worldX}:${tree.lateralZ}`).join('|');
+  const treeKey = trees.map((tree) => `${tree.id}:${tree.worldX}:${tree.lateralZ}`).join('|');
+  const forestKey = forestPoses
+    ?.map((pose) => `${pose.key}:${pose.worldX}:${pose.lateralZ}`)
+    .join('|') ?? '';
+  const cameraKey = `${camera.sensorX}:${camera.lateralZ}:${camera.worldY}`;
   useLayoutEffect(() => {
     gl.shadowMap.needsUpdate = true;
-  }, [gl, key]);
+  }, [cameraKey, forestKey, gl, treeKey]);
   return null;
 }
 
@@ -2344,6 +2573,7 @@ export function warmThinLensWorldGeometry() {
   getTerrainMeshHeightTextures();
   getMeadowGroundAlbedoTexture();
   getGrassAlbedoTexture();
+  getCloudShadowTexture();
 }
 
 export default function ThinLensWorld({
@@ -2356,13 +2586,18 @@ export default function ThinLensWorld({
   exposureBrightness = 1,
   onTreePointerDown,
   onCameraPointerDown,
+  forestPoses,
+  interactionHighlight,
+  onPropPointerOver,
+  onPropPointerOut,
+  onPropPointerDown,
   onContentReady,
 }: ThinLensWorldProps) {
   const rootRef = useRef<Group>(null);
   const isBench = mode === 'bench';
   const lightIntensity = Math.max(0.05, exposureBrightness);
   const sunKey = (isBench ? 2.35 : 2.05) * lightIntensity;
-  const aimQuat = usePlaygroundAimQuat(camera.yaw, camera.pitch);
+  const aimQuat = usePlaygroundAimQuat(camera.yaw, camera.pitch, camera.roll);
   /** Assets preload before mount, so the scene counts as ready on first frame. */
   useEffect(() => {
     onContentReady?.();
@@ -2381,25 +2616,35 @@ export default function ThinLensWorld({
         intensity={sunKey}
         aimX={camera.barrelFrontX}
         aimZ={camera.lateralZ}
+        aimYaw={camera.yaw}
         bench={isBench}
         focalLength={focalLength}
       />
       <ShadowTreeSync
         trees={trees}
+        forestPoses={forestPoses}
+        camera={camera}
       />
       <SkyDome
         bench={isBench}
         exposure={lightIntensity}
       />
       <Ground />
-      <GrassField
-        exposure={lightIntensity}
-        bench={isBench}
-        cameraView={camera}
-        focalLength={focalLength}
-      />
+      {!isBench ? (
+        <GrassField
+          exposure={lightIntensity}
+          cameraView={camera}
+          focalLength={focalLength}
+        />
+      ) : null}
       <ForestTrees
         interactiveTrees={trees}
+        forestPoses={forestPoses}
+        benchInteractive={isBench}
+        interactionHighlight={interactionHighlight}
+        onPropPointerDown={onPropPointerDown}
+        onPropPointerOver={onPropPointerOver}
+        onPropPointerOut={onPropPointerOut}
       />
       {trees.map((tree) => (
         <Suspense
@@ -2409,11 +2654,33 @@ export default function ThinLensWorld({
           <TreeMesh3D
             tree={tree}
             interactive={isBench}
+            highlighted={interactionHighlight === tree.id}
             onPointerDown={
-              onTreePointerDown
+              onPropPointerDown
                 ? (event) => {
                   event.stopPropagation();
-                  onTreePointerDown(tree.id, event);
+                  onPropPointerDown(tree.id, event);
+                }
+                : onTreePointerDown
+                  ? (event) => {
+                    event.stopPropagation();
+                    onTreePointerDown(tree.id, event);
+                  }
+                  : undefined
+            }
+            onPointerOver={
+              onPropPointerOver
+                ? (event) => {
+                  event.stopPropagation();
+                  onPropPointerOver(tree.id);
+                }
+                : undefined
+            }
+            onPointerOut={
+              onPropPointerOut
+                ? (event) => {
+                  event.stopPropagation();
+                  onPropPointerOut(tree.id);
                 }
                 : undefined
             }
@@ -2434,12 +2701,29 @@ export default function ThinLensWorld({
         <CameraBody
           camera={camera}
           interactive={isBench}
+          highlighted={interactionHighlight === 'camera'}
           hideForSensor={!isBench}
           onPointerDown={
             onCameraPointerDown
               ? (event) => {
                 event.stopPropagation();
                 onCameraPointerDown(event);
+              }
+              : undefined
+          }
+          onPointerOver={
+            onPropPointerOver
+              ? (event) => {
+                event.stopPropagation();
+                onPropPointerOver('camera');
+              }
+              : undefined
+          }
+          onPointerOut={
+            onPropPointerOut
+              ? (event) => {
+                event.stopPropagation();
+                onPropPointerOut('camera');
               }
               : undefined
           }

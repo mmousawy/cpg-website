@@ -17,6 +17,8 @@ import { type DepthOfFieldEffect } from 'postprocessing';
 import {
   PCFShadowMap,
   PerspectiveCamera as ThreePerspectiveCamera,
+  Quaternion,
+  Vector3,
 } from 'three';
 
 import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
@@ -41,10 +43,17 @@ import {
 } from './thinLensDofShared';
 import {
   clamp,
+  playgroundLookDirection,
   sensorVerticalFovDegrees,
   type ThinLensCameraView,
   type ThinLensTreeView,
 } from './thinLensSceneShared';
+
+const _lookDir = new Vector3();
+const _frontLocal = new Vector3();
+const _aimQuat = new Quaternion();
+const _bankQuat = new Quaternion();
+const _negX = new Vector3(-1, 0, 0);
 
 const THIN_LENS_COC_MARKER = 'thinLensCocPhysicsV3SkySharp';
 const BOKEH_BASE_SAMPLES = 128;
@@ -315,17 +324,28 @@ function SensorCameraRig({
 }) {
   useFrame(({ camera, size }) => {
     if (!(camera instanceof ThreePerspectiveCamera)) return;
+    playgroundLookDirection(cameraView.yaw, cameraView.pitch, _lookDir);
+    _aimQuat.setFromUnitVectors(_negX, _lookDir);
+    if (cameraView.roll !== 0) {
+      _aimQuat.premultiply(_bankQuat.setFromAxisAngle(_lookDir, cameraView.roll));
+    }
+    _frontLocal
+      .set(cameraView.frontLensX - cameraView.barrelFrontX, 0, 0)
+      .applyQuaternion(_aimQuat);
     camera.position.set(
-      cameraView.frontLensX,
-      cameraView.worldY,
-      cameraView.lateralZ,
+      cameraView.barrelFrontX + _frontLocal.x,
+      cameraView.worldY + _frontLocal.y,
+      cameraView.lateralZ + _frontLocal.z,
     );
     camera.up.set(0, 1, 0);
     camera.lookAt(
-      cameraView.frontLensX - 200,
-      cameraView.worldY,
-      cameraView.lateralZ,
+      camera.position.x + _lookDir.x * 200,
+      camera.position.y + _lookDir.y * 200,
+      camera.position.z + _lookDir.z * 200,
     );
+    if (cameraView.roll !== 0) {
+      camera.rotateOnWorldAxis(_lookDir, cameraView.roll);
+    }
     camera.fov = sensorVerticalFovDegrees(focalLength);
     camera.aspect = size.width / Math.max(size.height, 1);
     camera.near = 2;

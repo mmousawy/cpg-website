@@ -15,7 +15,7 @@ import {
 } from 'three';
 
 import { sunDirectionUniform } from './thinLensCloudShadows';
-import { GROUND_Y } from './thinLensSceneShared';
+import { GROUND_Y, SENSOR_HALF_HEIGHT } from './thinLensSceneShared';
 import {
   ThinLensShadertoyLensFlare,
   thinLensProceduralLensFlareState,
@@ -41,6 +41,21 @@ const SUN_OCCLUSION_SKY_MARGIN = 80;
 /** Above this Y the heightfield cannot meet an upward ray. */
 const TERRAIN_CLEARANCE_Y = GROUND_Y + 1100;
 const OCCLUDER_MESH_REFRESH_INTERVAL_S = 2.5;
+/** Matches the sky disk `smoothstep(0.99948 - diskW, 0.99948, mu)`. */
+const SUN_DISK_MU = 0.99948;
+const SUN_DISK_ANG = Math.acos(SUN_DISK_MU);
+/** Center plus a ring: partial tree cover keeps a weaker flare. */
+const SUN_OCCLUSION_SAMPLES: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+  [0.707, 0.707],
+  [0.707, -0.707],
+  [-0.707, 0.707],
+  [-0.707, -0.707],
+];
 
 type SunOccluder = {
   mesh: Mesh;
@@ -176,20 +191,30 @@ function meshBlocksRay(mesh: Mesh, maxDistance: number): boolean {
   return hits.length > 0 && hits[0]!.distance < maxDistance;
 }
 
-function sunOcclusionFactor(
+function sunDiskNdcRadius(camera: PerspectiveCamera, focalLength: number): {
+  x: number;
+  y: number;
+} {
+  const halfFov = Math.atan(SENSOR_HALF_HEIGHT / Math.max(focalLength, 1));
+  const ndcY = Math.tan(SUN_DISK_ANG) / Math.max(Math.tan(halfFov), 1e-5);
+  const aspect = Math.max(camera.aspect, 1e-5);
+  return { x: ndcY / aspect, y: ndcY };
+}
+
+function sunRayOccluded(
   camera: PerspectiveCamera,
   occluders: SunOccluder[],
   sunNdcX: number,
   sunNdcY: number,
-): number {
+): boolean {
   _sunNdc.set(sunNdcX, sunNdcY);
   _occlusionRay.setFromCamera(_sunNdc, camera);
 
   const skyHitPoint = _occlusionRay.ray.intersectSphere(_skySphere, _skyHit);
-  if (skyHitPoint === null) return 1;
+  if (skyHitPoint === null) return false;
   const skyDist = _occlusionRay.ray.origin.distanceTo(skyHitPoint);
   const blockDistance = skyDist - SUN_OCCLUSION_SKY_MARGIN;
-  if (blockDistance <= 0) return 1;
+  if (blockDistance <= 0) return false;
 
   _candidates.length = 0;
   for (let i = 0; i < occluders.length; i += 1) {
@@ -211,18 +236,47 @@ function sunOcclusionFactor(
 
   _candidates.sort((a, b) => a.entry - b.entry);
   for (let i = 0; i < _candidates.length; i += 1) {
-    if (meshBlocksRay(_candidates[i]!.occluder.mesh, blockDistance)) return 0;
+    if (meshBlocksRay(_candidates[i]!.occluder.mesh, blockDistance)) return true;
   }
 
-  return terrainBlocksRay(_occlusionRay.ray, blockDistance) ? 0 : 1;
+  return terrainBlocksRay(_occlusionRay.ray, blockDistance);
+}
+
+/** Unoccluded fraction of the projected sun disk. */
+function sunOcclusionFactor(
+  camera: PerspectiveCamera,
+  occluders: SunOccluder[],
+  sunNdcX: number,
+  sunNdcY: number,
+  focalLength: number,
+): number {
+  const radius = sunDiskNdcRadius(camera, focalLength);
+  // The overlay is not depth-tested, so a hidden core must kill the flare
+  // even if a rim sample still sees sky. The sky halo covers a crescent.
+  if (sunRayOccluded(camera, occluders, sunNdcX, sunNdcY)) return 0;
+
+  let visible = 0;
+  for (let i = 0; i < SUN_OCCLUSION_SAMPLES.length; i += 1) {
+    const sample = SUN_OCCLUSION_SAMPLES[i]!;
+    const blocked = sunRayOccluded(
+      camera,
+      occluders,
+      sunNdcX + sample[0] * radius.x,
+      sunNdcY + sample[1] * radius.y,
+    );
+    if (!blocked) visible += 1;
+  }
+  return visible / SUN_OCCLUSION_SAMPLES.length;
 }
 
 type ThinLensLensFlareDriveProps = {
   fNumber: number;
+  focalLength: number;
 };
 
 export function ThinLensLensFlareDrive({
   fNumber,
+  focalLength,
 }: ThinLensLensFlareDriveProps) {
   const { camera, scene, size } = useThree();
   const occludersRef = useRef<SunOccluder[]>([]);
@@ -232,6 +286,7 @@ export function ThinLensLensFlareDrive({
   useFrame((state, delta) => {
     const flareState = thinLensProceduralLensFlareState;
     flareState.screenRes.set(size.width, size.height);
+    flareState.focalLength = focalLength;
 
     const open = apertureOpenFactor(fNumber);
     flareState.flareApertureGain = 0.5 + open * 0.5;
@@ -264,6 +319,7 @@ export function ThinLensLensFlareDrive({
           occludersRef.current,
           _projected.x,
           _projected.y,
+          focalLength,
         );
 
         const aimFade = smoothstep(0.04, 0.2, alignment);
@@ -298,10 +354,10 @@ export function ThinLensLensFlareDrive({
 }
 
 /**
- * Shadertoy 4sX3Rs overlay for the sensor composer. Sun NDC and occlusion
- * come from {@link ThinLensLensFlareDrive}. Flare UV stays in viewfinder
- * space; extra glare follows look angle. Keep `NORMAL` blend so the
- * scene is not added twice.
+ * Shadertoy 4sX3Rs overlay for the sensor composer. Sun NDC, occlusion, and
+ * focal length come from {@link ThinLensLensFlareDrive}. Ghosts stay in
+ * viewfinder space; the sun corona scales with zoom. Keep `NORMAL` blend so
+ * the scene is not added twice.
  */
 export function ThinLensComposerLensFlare() {
   return (

@@ -6,6 +6,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import {
   OrthographicCamera as ThreeOrthographicCamera,
   PCFShadowMap,
   Plane,
+  Quaternion,
   Raycaster,
   Vector2,
   Vector3,
@@ -29,10 +31,11 @@ import type { FieldCameraCollider } from './fieldCameraCollision';
 import {
   FIELD_ISO_STOPS,
   FIELD_SHUTTER_LABELS,
+  FIELD_SHUTTER_SECONDS,
 } from './fieldCameraExposure';
 import {
-  copySensorCanvas,
   encodeFieldCameraJpeg,
+  requestSupersampledSensorCapture,
   waitAnimationFrames,
   type FieldCameraPhoto,
 } from './fieldCameraCapture';
@@ -41,7 +44,11 @@ import FieldCameraFilmstrip from './FieldCameraFilmstrip';
 import FieldCameraHud from './FieldCameraHud';
 import FieldCameraLoadingOverlay from './FieldCameraLoadingOverlay';
 import FieldCameraShutterOverlay from './FieldCameraShutterOverlay';
-import { FIELD_CAMERA_SHUTTER_EFFECT_MS } from './fieldCameraShutterFlashState';
+import {
+  fieldCameraShutterEffectMs,
+  fieldCameraShutterExposureHoldMs,
+  fieldCameraShutterFlashState,
+} from './fieldCameraShutterFlashState';
 import FieldCameraViewfinderOverlay, {
   type FieldCameraAfPick,
 } from './FieldCameraViewfinderOverlay';
@@ -55,6 +62,7 @@ import ThinLensWorld from './ThinLensWorld';
 import ThinLensSensorCanvas from './ThinLensSensorCanvas';
 import { THIN_LENS_BENCH_GL_PROPS } from './ThinLensWebGLSupport';
 import { useFieldCameraLocomotion } from './useFieldCameraLocomotion';
+import type { ForestTreePose } from './thinLensTreeModels';
 import {
   BENCH_ORTHO_ZOOM,
   CAMERA_HOVER_DEFAULT,
@@ -65,17 +73,23 @@ import {
   CAMERA_PITCH_MIN,
   CAMERA_PITCH_STEP,
   CAMERA_YAW_STEP,
+  FOCUS_SLIDER_FAR_METERS,
   GROUND_Y,
   LAWN_MESH_HALF,
+  MIN_FOCUS_METERS,
   SENSOR_PANEL_ASPECT,
   TREE_CENTER_Y,
   VIEW_ZOOM_MAX,
   VIEW_ZOOM_MIN,
   clamp,
+  playgroundAimFromDirection,
+  playgroundLookDirection,
+  sceneToMeters,
   type ThinLensCameraView,
   type ThinLensTreeView,
   type TreeId,
 } from './thinLensSceneShared';
+import { OUTLINE_CHILD_KEY } from './thinLensBenchHighlight';
 import type { IsoNoiseGrainLayer } from '@/lib/learn/isoNoise';
 
 /** Iso pan stay-inside — look target stays over the meadow lip. */
@@ -90,6 +104,10 @@ const ISO_LOOK_Y_DEFAULT = TREE_CENTER_Y;
 const ISO_DISTANCE = 900;
 const ISO_YAW_STEP = (4 * Math.PI) / 180;
 const ISO_TILT_STEP = (3 * Math.PI) / 180;
+const CAMERA_AIM_TRANSITION_MS = 480;
+const LEFT_CLICK_AIM_PX = 6;
+const ORBIT_YAW_PER_PX = 0.005;
+const ORBIT_TILT_PER_PX = 0.004;
 const HOLD_REPEAT_MS = 40;
 const HOLD_DELAY_MS = 280;
 
@@ -114,13 +132,15 @@ export type ThinLensDualCanvasProps = {
   viewMode: FieldCameraViewMode;
   onViewModeChange: (mode: FieldCameraViewMode) => void;
   onTreeMove: (id: TreeId, worldX: number, lateralZ: number) => void;
+  forestPoses: readonly ForestTreePose[];
+  onForestMove: (key: string, worldX: number, lateralZ: number) => void;
   onCameraMove: (sensorX: number, lateralZ: number) => void;
   /** First-person walk — barrel-front pivot, zoom-independent. */
   onCameraPivotMove: (barrelFrontX: number, lateralZ: number) => void;
   /** Optical-axis height above local terrain. */
   cameraHoverY: number;
   onCameraHoverChange: (hoverY: number) => void;
-  onCameraAimChange: (yaw: number, pitch: number) => void;
+  onCameraAimChange: (yaw: number, pitch: number, roll?: number) => void;
   apertureIndex: number;
   onApertureIndexChange: (index: number) => void;
   shutterIndex: number;
@@ -138,20 +158,29 @@ export type ThinLensDualCanvasProps = {
   walkColliders: readonly FieldCameraCollider[];
 };
 
-type DragKind = 'pan' | 'camera' | TreeId;
+type DragKind = 'pan' | 'cameraPosition' | 'orbit' | 'aimClick' | string;
+
+function isBenchPropDragKind(kind: DragKind): boolean {
+  return kind !== 'pan'
+    && kind !== 'cameraPosition'
+    && kind !== 'orbit'
+    && kind !== 'aimClick';
+}
 
 type ActiveDrag = {
   kind: DragKind;
   pointerId: number;
   grabHit: Vector3;
-  grabSensorX?: number;
+  grabPivotX?: number;
   grabCameraZ?: number;
   grabTreeX?: number;
   grabTreeZ?: number;
   grabPanX: number;
   grabPanZ: number;
-  /** Frozen horizontal plane Y for camera drags (terrain must not retarget mid-drag). */
-  grabPlaneY?: number;
+  lastClientX: number;
+  lastClientY: number;
+  grabClientX: number;
+  grabClientY: number;
   /**
    * Camera snapshot at pointer-down. Unproject with this for the whole drag so
    * pan updates do not feed back into the next hit (which causes jitter).
@@ -160,12 +189,54 @@ type ActiveDrag = {
 };
 
 const groundPlane = new Plane(new Vector3(0, 1, 0), -GROUND_Y);
-const cameraDragPlane = new Plane(new Vector3(0, 1, 0), 0);
 const _ndc = new Vector2();
 const _hit = new Vector3();
 const _raycaster = new Raycaster();
 const _lookTarget = new Vector3();
 const _isoDir = new Vector3();
+const _aimLook = new Vector3();
+const _aimLens = new Vector3();
+const _aimDir = new Vector3();
+const _aimFromLook = new Vector3();
+const _aimToLook = new Vector3();
+const _aimSlerpLook = new Vector3();
+const _barrelLookAxis = new Vector3(-1, 0, 0);
+const _aimQuatFrom = new Quaternion();
+const _aimQuatTo = new Quaternion();
+const _aimQuatMix = new Quaternion();
+
+function objectSkipsBenchAimPick(object: {
+  userData?: Record<string, unknown>;
+  parent: unknown;
+} | null): boolean {
+  let obj = object;
+  while (obj) {
+    if (
+      obj.userData?.skipFocusPick
+      || obj.userData?.skipBenchAimPick
+      || obj.userData?.[OUTLINE_CHILD_KEY]
+    ) {
+      return true;
+    }
+    obj = obj.parent as typeof obj;
+  }
+  return false;
+}
+
+function fieldCameraLensPosition(
+  camera: ThinLensCameraView,
+  yaw: number,
+  pitch: number,
+  out: Vector3,
+) {
+  playgroundLookDirection(yaw, pitch, _aimLook);
+  const along = camera.frontLensX - camera.barrelFrontX;
+  return out.set(
+    camera.barrelFrontX - _aimLook.x * along,
+    camera.worldY - _aimLook.y * along,
+    camera.lateralZ - _aimLook.z * along,
+  );
+}
 
 function isoDirection(yaw: number, tilt: number, out: Vector3) {
   const cosTilt = Math.cos(tilt);
@@ -174,6 +245,17 @@ function isoDirection(yaw: number, tilt: number, out: Vector3) {
     Math.sin(tilt),
     Math.sin(yaw) * cosTilt,
   );
+}
+
+function shortestAngleDelta(from: number, to: number) {
+  let delta = to - from;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+function easeOutCubic(t: number) {
+  return 1 - (1 - t) ** 3;
 }
 
 function freezeOrthoCamera(camera: ThreeOrthographicCamera) {
@@ -415,7 +497,7 @@ function ControlPad({
   );
 }
 
-/** Playground camera — height / yaw / pitch (drives the live view). */
+/** Playground camera — height / yaw / pitch / roll (drives the live view). */
 function PlaygroundCameraControls({
   onRaise,
   onLower,
@@ -534,6 +616,7 @@ function BenchViewPanel({
 
 function BenchScene({
   trees,
+  forestPoses,
   cameraView,
   focalLength,
   fNumber,
@@ -545,14 +628,21 @@ function BenchScene({
   yaw,
   tilt,
   onTreeMove,
-  onCameraMove,
+  onForestMove,
+  onCameraPivotMove,
+  onCameraAimChange,
+  onFocusMetersChange,
   setPan,
   setViewScale,
+  onOrbit,
   eventRoot,
+  interactive,
   onReady,
   onLoadProgress,
+  onCursorChange,
 }: {
   trees: readonly ThinLensTreeView[];
+  forestPoses: readonly ForestTreePose[];
   cameraView: ThinLensCameraView;
   focalLength: number;
   fNumber: number;
@@ -564,12 +654,18 @@ function BenchScene({
   yaw: number;
   tilt: number;
   onTreeMove: (id: TreeId, worldX: number, lateralZ: number) => void;
-  onCameraMove: (sensorX: number, lateralZ: number) => void;
+  onForestMove: (key: string, worldX: number, lateralZ: number) => void;
+  onCameraPivotMove: (barrelFrontX: number, lateralZ: number) => void;
+  onCameraAimChange: (yaw: number, pitch: number, roll?: number) => void;
+  onFocusMetersChange: (meters: number | null) => void;
   setPan: (x: number, z: number) => void;
   setViewScale: (scale: number) => void;
+  onOrbit: (yaw: number, tilt: number) => void;
   eventRoot: RefObject<HTMLElement | null>;
+  interactive: boolean;
   onReady?: () => void;
   onLoadProgress?: (progress: number, label: string) => void;
+  onCursorChange?: (cursor: '' | 'grab' | 'grabbing') => void;
 }) {
   const { camera, gl, scene } = useThree();
   const [worldReady, setWorldReady] = useState(false);
@@ -605,8 +701,25 @@ function BenchScene({
     };
   }, [camera, gl, scene, worldReady]);
   const dragRef = useRef<ActiveDrag | null>(null);
+  const [hoveredProp, setHoveredProp] = useState<string | null>(null);
+  const [draggingProp, setDraggingProp] = useState<string | null>(null);
+  const [benchDragging, setBenchDragging] = useState(false);
+  const interactionHighlight = draggingProp ?? hoveredProp;
   const panRef = useRef({ x: panX, z: panZ });
   const scaleRef = useRef(viewScale);
+  const yawRef = useRef(yaw);
+  const tiltRef = useRef(tilt);
+  const onOrbitRef = useRef(onOrbit);
+  const cameraAimRef = useRef({
+    yaw: cameraView.yaw,
+    pitch: cameraView.pitch,
+    roll: cameraView.roll,
+  });
+  const onCameraAimChangeRef = useRef(onCameraAimChange);
+  const cameraViewRef = useRef(cameraView);
+  const onFocusMetersChangeRef = useRef(onFocusMetersChange);
+  const onCameraPivotMoveRef = useRef(onCameraPivotMove);
+  const setPanRef = useRef(setPan);
 
   useEffect(() => {
     panRef.current = { x: panX, z: panZ };
@@ -615,6 +728,43 @@ function BenchScene({
   useEffect(() => {
     scaleRef.current = viewScale;
   }, [viewScale]);
+
+  useEffect(() => {
+    yawRef.current = yaw;
+    tiltRef.current = tilt;
+  }, [tilt, yaw]);
+
+  useEffect(() => {
+    onOrbitRef.current = onOrbit;
+  }, [onOrbit]);
+
+  useEffect(() => {
+    cameraAimRef.current = {
+      yaw: cameraView.yaw,
+      pitch: cameraView.pitch,
+      roll: cameraView.roll,
+    };
+  }, [cameraView.pitch, cameraView.roll, cameraView.yaw]);
+
+  useEffect(() => {
+    onCameraAimChangeRef.current = onCameraAimChange;
+  }, [onCameraAimChange]);
+
+  useEffect(() => {
+    cameraViewRef.current = cameraView;
+  }, [cameraView]);
+
+  useEffect(() => {
+    onFocusMetersChangeRef.current = onFocusMetersChange;
+  }, [onFocusMetersChange]);
+
+  useEffect(() => {
+    onCameraPivotMoveRef.current = onCameraPivotMove;
+  }, [onCameraPivotMove]);
+
+  useEffect(() => {
+    setPanRef.current = setPan;
+  }, [setPan]);
 
   const beginDrag = useCallback((
     kind: DragKind,
@@ -627,7 +777,7 @@ function BenchScene({
     camera.updateMatrixWorld();
     const frozenCamera = freezeOrthoCamera(camera);
     const hit = hitPlaneAtClient(event.clientX, event.clientY, plane, frozenCamera, el);
-    if (!hit && kind !== 'pan') return;
+    if (!hit && kind !== 'pan' && kind !== 'aimClick') return;
     el.setPointerCapture(event.pointerId);
     dragRef.current = {
       kind,
@@ -635,42 +785,177 @@ function BenchScene({
       grabHit: hit ?? new Vector3(panRef.current.x, GROUND_Y, panRef.current.z),
       grabPanX: panRef.current.x,
       grabPanZ: panRef.current.z,
+      lastClientX: event.clientX,
+      lastClientY: event.clientY,
+      grabClientX: event.clientX,
+      grabClientY: event.clientY,
       frozenCamera,
       ...extra,
     };
+    setBenchDragging(true);
+    if (isBenchPropDragKind(kind)) {
+      setDraggingProp(kind);
+    } else {
+      setDraggingProp(null);
+    }
   }, [camera, eventRoot]);
 
-  const onTreePointerDown = useCallback((id: TreeId, event: ThreeEvent<PointerEvent>) => {
+  const onPropPointerDown = useCallback((id: string, event: ThreeEvent<PointerEvent>) => {
+    if (event.button !== 0) return;
     event.stopPropagation();
+    if (id === 'camera') return;
     const tree = trees.find((t) => t.id === id);
-    if (!tree) return;
+    if (tree) {
+      beginDrag(id, event, groundPlane, {
+        grabTreeX: tree.worldX,
+        grabTreeZ: tree.lateralZ,
+      });
+      return;
+    }
+    const forest = forestPoses.find((p) => p.key === id);
+    if (!forest) return;
     beginDrag(id, event, groundPlane, {
-      grabTreeX: tree.worldX,
-      grabTreeZ: tree.lateralZ,
+      grabTreeX: forest.worldX,
+      grabTreeZ: forest.lateralZ,
     });
-  }, [beginDrag, trees]);
+  }, [beginDrag, forestPoses, trees]);
+
+  const onPropPointerOver = useCallback((id: string) => {
+    setHoveredProp(id);
+  }, []);
+
+  const onPropPointerOut = useCallback((id: string) => {
+    setHoveredProp((current) => (current === id ? null : current));
+  }, []);
 
   const onCameraPointerDown = useCallback((event: ThreeEvent<PointerEvent>) => {
+    if (event.button !== 0) return;
     event.stopPropagation();
-    cameraDragPlane.constant = -cameraView.worldY;
-    beginDrag('camera', event, cameraDragPlane, {
-      grabSensorX: cameraView.sensorX,
-      grabCameraZ: cameraView.lateralZ,
-      grabPlaneY: cameraView.worldY,
-    });
-  }, [beginDrag, cameraView.lateralZ, cameraView.sensorX, cameraView.worldY]);
+    beginDrag('aimClick', event, groundPlane);
+  }, [beginDrag]);
 
   const onBackgroundPointerDown = useCallback((event: ThreeEvent<PointerEvent>) => {
+    if (event.button !== 0) return;
     beginDrag('pan', event, groundPlane);
   }, [beginDrag]);
 
   useEffect(() => {
     const el = eventRoot.current;
-    if (!el) return;
+    if (!el || !interactive) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 1 && event.button !== 2) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!(camera instanceof ThreeOrthographicCamera)) return;
+      camera.updateMatrixWorld();
+      const frozenCamera = freezeOrthoCamera(camera);
+      el.setPointerCapture(event.pointerId);
+      if (event.button === 1) {
+        const view = cameraViewRef.current;
+        const hit = hitPlaneAtClient(
+          event.clientX,
+          event.clientY,
+          groundPlane,
+          frozenCamera,
+          el,
+        );
+        if (!hit) return;
+        setBenchDragging(true);
+        dragRef.current = {
+          kind: 'cameraPosition',
+          pointerId: event.pointerId,
+          grabHit: hit,
+          grabPivotX: view.barrelFrontX,
+          grabCameraZ: view.lateralZ,
+          grabPanX: panRef.current.x,
+          grabPanZ: panRef.current.z,
+          lastClientX: event.clientX,
+          lastClientY: event.clientY,
+          grabClientX: event.clientX,
+          grabClientY: event.clientY,
+          frozenCamera,
+        };
+        return;
+      }
+      setBenchDragging(true);
+      dragRef.current = {
+        kind: 'orbit',
+        pointerId: event.pointerId,
+        grabHit: new Vector3(panRef.current.x, GROUND_Y, panRef.current.z),
+        grabPanX: panRef.current.x,
+        grabPanZ: panRef.current.z,
+        lastClientX: event.clientX,
+        lastClientY: event.clientY,
+        grabClientX: event.clientX,
+        grabClientY: event.clientY,
+        frozenCamera,
+      };
+    };
+
+    const aimAndFocusAtClient = (clientX: number, clientY: number) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      if (!(camera instanceof ThreeOrthographicCamera)) return;
+      camera.updateMatrixWorld();
+      _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      _raycaster.setFromCamera(_ndc, camera);
+      const hits = _raycaster.intersectObjects(scene.children, true);
+      const subject = hits.find((entry) => !objectSkipsBenchAimPick(entry.object));
+      const sky = subject
+        ? null
+        : hits.find((entry) => {
+          let obj: { userData?: Record<string, unknown>; parent: unknown } | null = entry.object;
+          while (obj) {
+            if (obj.userData?.skyDome) return true;
+            obj = obj.parent as typeof obj;
+          }
+          return false;
+        });
+      const hit = subject ?? sky;
+      if (!hit) return;
+
+      const view = cameraViewRef.current;
+      const aim = cameraAimRef.current;
+      fieldCameraLensPosition(view, aim.yaw, aim.pitch, _aimLens);
+      _aimDir.copy(hit.point).sub(_aimLens);
+      if (_aimDir.lengthSq() < 1e-8) return;
+      const next = playgroundAimFromDirection(_aimDir);
+      const nextPitch = clamp(next.pitch, CAMERA_PITCH_MIN, CAMERA_PITCH_MAX);
+      const nextYaw = aim.yaw + shortestAngleDelta(aim.yaw, next.yaw);
+      fieldCameraLensPosition(view, nextYaw, nextPitch, _aimLens);
+      const meters = sceneToMeters(_aimLens.distanceTo(hit.point));
+      onCameraAimChangeRef.current(nextYaw, nextPitch, 0);
+      if (!subject || !Number.isFinite(meters) || meters >= FOCUS_SLIDER_FAR_METERS) {
+        onFocusMetersChangeRef.current(null);
+        return;
+      }
+      onFocusMetersChangeRef.current(Math.max(MIN_FOCUS_METERS, meters));
+    };
 
     const onPointerMove = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
+
+      if (drag.kind === 'orbit') {
+        const dx = event.clientX - drag.lastClientX;
+        const dy = event.clientY - drag.lastClientY;
+        drag.lastClientX = event.clientX;
+        drag.lastClientY = event.clientY;
+        const nextYaw = yawRef.current + dx * ORBIT_YAW_PER_PX;
+        const nextTilt = clamp(
+          tiltRef.current + dy * ORBIT_TILT_PER_PX,
+          ISO_TILT_MIN,
+          ISO_TILT_MAX,
+        );
+        yawRef.current = nextYaw;
+        tiltRef.current = nextTilt;
+        onOrbitRef.current(nextYaw, nextTilt);
+        return;
+      }
+
+      if (drag.kind === 'aimClick') return;
 
       if (drag.kind === 'pan') {
         const hit = hitPlaneAtClient(
@@ -688,19 +973,24 @@ function BenchScene({
         return;
       }
 
-      if (drag.kind === 'camera') {
-        cameraDragPlane.constant = -(drag.grabPlaneY ?? cameraView.worldY);
+      if (drag.kind === 'cameraPosition') {
         const hit = hitPlaneAtClient(
           event.clientX,
           event.clientY,
-          cameraDragPlane,
+          groundPlane,
           drag.frozenCamera,
           el,
         );
         if (!hit) return;
-        onCameraMove(
-          (drag.grabSensorX ?? 0) + (hit.x - drag.grabHit.x),
-          (drag.grabCameraZ ?? 0) + (hit.z - drag.grabHit.z),
+        const dx = hit.x - drag.grabHit.x;
+        const dz = hit.z - drag.grabHit.z;
+        onCameraPivotMoveRef.current(
+          (drag.grabPivotX ?? 0) + dx,
+          (drag.grabCameraZ ?? 0) + dz,
+        );
+        setPanRef.current(
+          drag.grabPanX + dx,
+          drag.grabPanZ + dz,
         );
         return;
       }
@@ -712,20 +1002,37 @@ function BenchScene({
         drag.frozenCamera,
         el,
       );
-      if (!hit) return;
-      onTreeMove(
-        drag.kind,
-        (drag.grabTreeX ?? 0) + (hit.x - drag.grabHit.x),
-        (drag.grabTreeZ ?? 0) + (hit.z - drag.grabHit.z),
-      );
+      if (!hit || !isBenchPropDragKind(drag.kind)) return;
+      const worldX = (drag.grabTreeX ?? 0) + (hit.x - drag.grabHit.x);
+      const lateralZ = (drag.grabTreeZ ?? 0) + (hit.z - drag.grabHit.z);
+      if (drag.kind === 'far' || drag.kind === 'mid' || drag.kind === 'near') {
+        onTreeMove(drag.kind, worldX, lateralZ);
+      } else {
+        onForestMove(drag.kind, worldX, lateralZ);
+      }
     };
 
     const endDrag = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
       dragRef.current = null;
+      setDraggingProp(null);
+      setBenchDragging(false);
       if (el.hasPointerCapture(event.pointerId)) {
         el.releasePointerCapture(event.pointerId);
+      }
+      if (event.type !== 'pointerup' || event.button !== 0) return;
+      const moved = Math.hypot(
+        event.clientX - drag.grabClientX,
+        event.clientY - drag.grabClientY,
+      );
+      if (moved > LEFT_CLICK_AIM_PX) return;
+      if (
+        drag.kind === 'pan'
+        || drag.kind === 'aimClick'
+        || isBenchPropDragKind(drag.kind)
+      ) {
+        aimAndFocusAtClient(event.clientX, event.clientY);
       }
     };
 
@@ -735,24 +1042,58 @@ function BenchScene({
       setViewScale(clamp(scaleRef.current * factor, VIEW_ZOOM_MIN, VIEW_ZOOM_MAX));
     };
 
+    const onContextMenu = (event: Event) => {
+      event.preventDefault();
+    };
+
+    const onAuxClick = (event: MouseEvent) => {
+      if (event.button === 1) event.preventDefault();
+    };
+
+    // Capture before the browser’s middle-click autoscroll (esp. on Windows).
+    const onMiddleMouseDown = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+    };
+
+    el.addEventListener('pointerdown', onPointerDown, true);
     el.addEventListener('pointermove', onPointerMove);
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);
     el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('contextmenu', onContextMenu);
+    el.addEventListener('auxclick', onAuxClick);
+    el.addEventListener('mousedown', onMiddleMouseDown);
     return () => {
+      el.removeEventListener('pointerdown', onPointerDown, true);
       el.removeEventListener('pointermove', onPointerMove);
       el.removeEventListener('pointerup', endDrag);
       el.removeEventListener('pointercancel', endDrag);
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('contextmenu', onContextMenu);
+      el.removeEventListener('auxclick', onAuxClick);
+      el.removeEventListener('mousedown', onMiddleMouseDown);
     };
   }, [
+    camera,
     cameraView.worldY,
     eventRoot,
-    onCameraMove,
+    interactive,
+    onForestMove,
     onTreeMove,
-    setPan,
+    scene,
     setViewScale,
   ]);
+
+  useEffect(() => {
+    if (!interactive) {
+      onCursorChange?.('');
+      return;
+    }
+    onCursorChange?.(
+      benchDragging ? 'grabbing' : hoveredProp ? 'grab' : '',
+    );
+  }, [benchDragging, hoveredProp, interactive, onCursorChange]);
 
   return (
     <>
@@ -788,11 +1129,15 @@ function BenchScene({
         <ThinLensWorld
           mode="bench"
           trees={trees}
+          forestPoses={forestPoses}
           camera={cameraView}
           focalLength={focalLength}
           fNumber={fNumber}
           focusDistance={focusDistance}
-          onTreePointerDown={onTreePointerDown}
+          interactionHighlight={interactive ? interactionHighlight : null}
+          onPropPointerDown={interactive ? onPropPointerDown : undefined}
+          onPropPointerOver={interactive ? onPropPointerOver : undefined}
+          onPropPointerOut={interactive ? onPropPointerOut : undefined}
           onCameraPointerDown={onCameraPointerDown}
           onContentReady={onWorldReady}
         />
@@ -810,23 +1155,16 @@ function BenchScene({
 function ViewModeToggle({
   viewMode,
   onViewModeChange,
-  placement = 'overlay',
 }: {
   viewMode: FieldCameraViewMode;
   onViewModeChange: (mode: FieldCameraViewMode) => void;
-  /** `inline` sits in the letterbox bar; `overlay` floats on the bench. */
-  placement?: 'overlay' | 'inline';
 }) {
   const next = viewMode === 'first' ? 'third' : 'first';
   const label = viewMode === 'first' ? 'Third person' : 'First person';
   return (
     <button
       type="button"
-      className={
-        placement === 'inline'
-          ? 'pointer-events-auto z-30 flex h-7 shrink-0 items-center justify-center rounded-sm border border-white/25 bg-white/5 px-2 font-mono text-[10px] tracking-wide text-white/85 transition-colors hover:bg-white/10 hover:text-white'
-          : 'pointer-events-auto absolute left-2 top-2 z-30 flex h-8 items-center justify-center rounded-sm border border-white/20 bg-black px-2.5 font-mono text-[10px] tracking-wide text-white/80 transition-colors hover:text-white'
-      }
+      className="pointer-events-auto z-30 flex h-7 shrink-0 items-center justify-center rounded-sm border border-white/25 bg-white/5 px-2 font-mono text-[10px] tracking-wide text-white/85 transition-colors hover:bg-white/10 hover:text-white"
       onPointerDown={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -915,6 +1253,8 @@ export default function ThinLensDualCanvas({
   viewMode,
   onViewModeChange,
   onTreeMove,
+  forestPoses,
+  onForestMove,
   onCameraMove,
   onCameraPivotMove,
   cameraHoverY,
@@ -951,8 +1291,15 @@ export default function ThinLensDualCanvas({
   });
   const [sensorReady, setSensorReady] = useState(false);
   const [benchReady, setBenchReady] = useState(false);
-  const [pipReady, setPipReady] = useState(false);
+  const [benchProgress, setBenchProgress] = useState({
+    progress: 0,
+    label: 'Building bench view',
+  });
   const [overlayMounted, setOverlayMounted] = useState(true);
+  const [benchCursor, setBenchCursor] = useState<'' | 'grab' | 'grabbing'>('');
+  const onBenchCursorChange = useCallback((cursor: '' | 'grab' | 'grabbing') => {
+    setBenchCursor(cursor);
+  }, []);
   const [controlsHintDismissed, setControlsHintDismissed] = useState(false);
   const [afPick, setAfPick] = useState<FieldCameraAfPick | null>(null);
   const centerAutoFocusRef = useRef<(() => void) | null>(null);
@@ -998,32 +1345,45 @@ export default function ThinLensDualCanvas({
     setSensorReady(true);
     setSceneProgress({ progress: 1, label: 'Ready' });
   }, []);
-  const onBenchReady = useCallback(() => {
-    setBenchReady(true);
-  }, []);
-  const onPipReady = useCallback(() => {
-    setPipReady(true);
+
+  const onBenchLoadProgress = useCallback((progress: number, label: string) => {
+    setBenchProgress((current) => (
+      progress >= current.progress ? { progress, label } : current
+    ));
   }, []);
 
-  const sceneReady = viewMode === 'first'
-    ? sensorReady
-    : benchReady && pipReady;
-  const overlayFading = Boolean(assetsReady && !assetError && sceneReady);
+  const onBenchReady = useCallback(() => {
+    setBenchReady(true);
+    setBenchProgress({ progress: 1, label: 'Ready' });
+  }, []);
+
+  const thirdPerson = viewMode === 'third';
+
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event('resize'));
+  }, [viewMode]);
+
+  /** Warm the ortho bench in the background so the first third-person switch is faster. */
+  const benchMounted = assetsReady;
+  const overlayDismissible = Boolean(
+    assetsReady
+    && !assetError
+    && sensorReady
+    && (!thirdPerson || benchReady),
+  );
+  const overlayFading = overlayMounted && overlayDismissible;
+
+  useEffect(() => {
+    if (thirdPerson && !benchReady) {
+      setOverlayMounted(true);
+    }
+  }, [benchReady, thirdPerson]);
 
   useEffect(() => {
     if (!overlayFading) return;
     const hide = window.setTimeout(() => setOverlayMounted(false), 450);
     return () => window.clearTimeout(hide);
   }, [overlayFading]);
-
-  const handleViewModeChange = useCallback((mode: FieldCameraViewMode) => {
-    setSensorReady(false);
-    setBenchReady(false);
-    setPipReady(false);
-    setOverlayMounted(true);
-    setSceneProgress({ progress: 0, label: 'Building scene' });
-    onViewModeChange(mode);
-  }, [onViewModeChange]);
 
   useEffect(() => {
     photosRef.current = photos;
@@ -1039,22 +1399,26 @@ export default function ThinLensDualCanvas({
     if (shutterBusyRef.current || overlayMounted || isPhotoSwipeOpen()) return;
     shutterBusyRef.current = true;
 
-    const canvas = firstPersonRef.current?.querySelector('canvas');
-    const copied = canvas instanceof HTMLCanvasElement
-      ? copySensorCanvas(canvas)
-      : null;
-
-    setShutterSignal((n) => n + 1);
+    const shutterSec = FIELD_SHUTTER_SECONDS[shutterIndex]
+      ?? FIELD_SHUTTER_SECONDS[0];
+    const exposureHoldMs = fieldCameraShutterExposureHoldMs(shutterSec);
+    const shutterEffectMs = fieldCameraShutterEffectMs(exposureHoldMs);
 
     void (async () => {
-      const encodePromise = copied
-        ? encodeFieldCameraJpeg(copied)
-        : Promise.resolve(null);
       try {
+        const copied = await requestSupersampledSensorCapture();
+
+        fieldCameraShutterFlashState.exposureHoldMs = exposureHoldMs;
+        fieldCameraShutterFlashState.startedAt = performance.now();
+        setShutterSignal((n) => n + 1);
+
+        const encodePromise = copied
+          ? encodeFieldCameraJpeg(copied)
+          : Promise.resolve(null);
         const [capture] = await Promise.all([
           encodePromise,
           new Promise<void>((resolve) => {
-            window.setTimeout(resolve, FIELD_CAMERA_SHUTTER_EFFECT_MS);
+            window.setTimeout(resolve, shutterEffectMs);
           }),
         ]);
         if (capture) {
@@ -1070,7 +1434,7 @@ export default function ThinLensDualCanvas({
         shutterBusyRef.current = false;
       }
     })();
-  }, [overlayMounted]);
+  }, [overlayMounted, shutterIndex]);
 
   const initialPan = useMemo(
     () => ({
@@ -1091,6 +1455,57 @@ export default function ThinLensDualCanvas({
   cameraRef.current = camera;
   const hoverRef = useRef(cameraHoverY);
   hoverRef.current = cameraHoverY;
+  const aimAnimFrameRef = useRef(0);
+
+  const cancelCameraAimAnimation = useCallback(() => {
+    if (!aimAnimFrameRef.current) return;
+    cancelAnimationFrame(aimAnimFrameRef.current);
+    aimAnimFrameRef.current = 0;
+  }, []);
+
+  const animateCameraAim = useCallback((yaw: number, pitch: number, roll = 0) => {
+    cancelCameraAimAnimation();
+    const from = {
+      yaw: cameraRef.current.yaw,
+      pitch: cameraRef.current.pitch,
+      roll: cameraRef.current.roll,
+    };
+    playgroundLookDirection(from.yaw, from.pitch, _aimFromLook);
+    playgroundLookDirection(yaw, pitch, _aimToLook);
+    _aimQuatFrom.setFromUnitVectors(_barrelLookAxis, _aimFromLook);
+    _aimQuatTo.setFromUnitVectors(_barrelLookAxis, _aimToLook);
+    const rollDelta = shortestAngleDelta(from.roll, roll);
+    let unwrappedYaw = from.yaw;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = easeOutCubic(Math.min(1, (now - start) / CAMERA_AIM_TRANSITION_MS));
+      _aimQuatMix.copy(_aimQuatFrom).slerp(_aimQuatTo, t);
+      _aimSlerpLook.copy(_barrelLookAxis).applyQuaternion(_aimQuatMix).normalize();
+      const extracted = playgroundAimFromDirection(_aimSlerpLook);
+      unwrappedYaw += shortestAngleDelta(unwrappedYaw, extracted.yaw);
+      const nextPitch = clamp(extracted.pitch, CAMERA_PITCH_MIN, CAMERA_PITCH_MAX);
+      const nextRoll = from.roll + rollDelta * t;
+      cameraRef.current = {
+        ...cameraRef.current,
+        yaw: unwrappedYaw,
+        pitch: nextPitch,
+        roll: nextRoll,
+      };
+      onCameraAimChange(unwrappedYaw, nextPitch, nextRoll);
+      if (t < 1) {
+        aimAnimFrameRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      aimAnimFrameRef.current = 0;
+    };
+    aimAnimFrameRef.current = requestAnimationFrame(tick);
+  }, [cancelCameraAimAnimation, onCameraAimChange]);
+
+  useEffect(() => () => cancelCameraAimAnimation(), [cancelCameraAimAnimation]);
+
+  useEffect(() => {
+    if (viewMode !== 'third') cancelCameraAimAnimation();
+  }, [cancelCameraAimAnimation, viewMode]);
 
   const setPan = useCallback((x: number, z: number) => {
     setPanX(clamp(x, -BENCH_PAN_LIMIT, BENCH_PAN_LIMIT));
@@ -1122,6 +1537,10 @@ export default function ThinLensDualCanvas({
     setViewYaw(ISO_DEFAULT_YAW);
     setViewTilt(ISO_DEFAULT_TILT);
   }, []);
+  const onBenchOrbit = useCallback((yaw: number, tilt: number) => {
+    setViewYaw(yaw);
+    setViewTilt(tilt);
+  }, []);
 
   const raiseCamera = useCallback(() => {
     const next = clamp(
@@ -1142,39 +1561,44 @@ export default function ThinLensDualCanvas({
     onCameraHoverChange(next);
   }, [onCameraHoverChange]);
   const turnCameraLeft = useCallback(() => {
-    const nextYaw = cameraRef.current.yaw + CAMERA_YAW_STEP;
-    cameraRef.current = { ...cameraRef.current, yaw: nextYaw };
-    onCameraAimChange(nextYaw, cameraRef.current.pitch);
-  }, [onCameraAimChange]);
-  const turnCameraRight = useCallback(() => {
+    cancelCameraAimAnimation();
     const nextYaw = cameraRef.current.yaw - CAMERA_YAW_STEP;
     cameraRef.current = { ...cameraRef.current, yaw: nextYaw };
-    onCameraAimChange(nextYaw, cameraRef.current.pitch);
-  }, [onCameraAimChange]);
+    onCameraAimChange(nextYaw, cameraRef.current.pitch, cameraRef.current.roll);
+  }, [cancelCameraAimAnimation, onCameraAimChange]);
+  const turnCameraRight = useCallback(() => {
+    cancelCameraAimAnimation();
+    const nextYaw = cameraRef.current.yaw + CAMERA_YAW_STEP;
+    cameraRef.current = { ...cameraRef.current, yaw: nextYaw };
+    onCameraAimChange(nextYaw, cameraRef.current.pitch, cameraRef.current.roll);
+  }, [cancelCameraAimAnimation, onCameraAimChange]);
   const tiltCameraUp = useCallback(() => {
+    cancelCameraAimAnimation();
     const nextPitch = clamp(
       cameraRef.current.pitch + CAMERA_PITCH_STEP,
       CAMERA_PITCH_MIN,
       CAMERA_PITCH_MAX,
     );
     cameraRef.current = { ...cameraRef.current, pitch: nextPitch };
-    onCameraAimChange(cameraRef.current.yaw, nextPitch);
-  }, [onCameraAimChange]);
+    onCameraAimChange(cameraRef.current.yaw, nextPitch, cameraRef.current.roll);
+  }, [cancelCameraAimAnimation, onCameraAimChange]);
   const tiltCameraDown = useCallback(() => {
+    cancelCameraAimAnimation();
     const nextPitch = clamp(
       cameraRef.current.pitch - CAMERA_PITCH_STEP,
       CAMERA_PITCH_MIN,
       CAMERA_PITCH_MAX,
     );
     cameraRef.current = { ...cameraRef.current, pitch: nextPitch };
-    onCameraAimChange(cameraRef.current.yaw, nextPitch);
-  }, [onCameraAimChange]);
+    onCameraAimChange(cameraRef.current.yaw, nextPitch, cameraRef.current.roll);
+  }, [cancelCameraAimAnimation, onCameraAimChange]);
   const resetCameraAim = useCallback(() => {
+    cancelCameraAimAnimation();
     hoverRef.current = CAMERA_HOVER_DEFAULT;
-    cameraRef.current = { ...cameraRef.current, yaw: 0, pitch: 0 };
+    cameraRef.current = { ...cameraRef.current, yaw: 0, pitch: 0, roll: 0 };
     onCameraHoverChange(CAMERA_HOVER_DEFAULT);
-    onCameraAimChange(0, 0);
-  }, [onCameraAimChange, onCameraHoverChange]);
+    onCameraAimChange(0, 0, 0);
+  }, [cancelCameraAimAnimation, onCameraAimChange, onCameraHoverChange]);
 
   const locomotion = useFieldCameraLocomotion({
     enabled: viewMode === 'first' && !overlayMounted,
@@ -1216,11 +1640,17 @@ export default function ThinLensDualCanvas({
     onFocusMetersChange,
   } as const;
 
-  const overlayProgress = assetsReady
-    ? 0.62 + sceneProgress.progress * 0.38
-    : assetProgress.progress * 0.62;
+  const overlayProgress = thirdPerson && !benchReady
+    ? 0.62 + benchProgress.progress * 0.38
+    : assetsReady
+      ? 0.62 + sceneProgress.progress * 0.38
+      : assetProgress.progress * 0.62;
   const overlayLabel = assetError
-    ?? (assetsReady ? sceneProgress.label : assetProgress.label);
+    ?? (thirdPerson && !benchReady
+      ? benchProgress.label
+      : assetsReady
+        ? sceneProgress.label
+        : assetProgress.label);
   const loadingOverlay = overlayMounted ? (
     <FieldCameraLoadingOverlay
       progress={overlayProgress}
@@ -1230,245 +1660,241 @@ export default function ThinLensDualCanvas({
       onFaded={() => setOverlayMounted(false)}
     />
   ) : null;
-  const showControlsHint = !overlayMounted && !controlsHintDismissed;
+  const showControlsHint = !overlayMounted && !controlsHintDismissed && !thirdPerson;
   const shutterLabel = FIELD_SHUTTER_LABELS[shutterIndex] ?? FIELD_SHUTTER_LABELS[0];
   const iso = FIELD_ISO_STOPS[isoIndex] ?? FIELD_ISO_STOPS[0];
-
-  if (viewMode === 'first') {
-    return (
-      <div
-        className="flex w-full flex-col"
-      >
-        <div
-          className="relative flex h-[min(78vh,720px)] min-h-[320px] w-full items-stretch justify-start overflow-hidden rounded-xl border border-border-color bg-black [container-type:size]"
-          aria-labelledby={summaryId}
-          data-prevent-pull-refresh=""
-        >
-          <div
-            className="flex h-full w-full items-stretch justify-start md:gap-2 md:px-2"
-          >
-            {/**
-             * Column matches the 3:2 viewfinder width so the letterbox bar
-             * doesn’t spill past the live image. HUD height is reserved in
-             * the width calc so the frame + bar still fit the stage.
-             * Desktop always leaves a right rail so the first shot does not
-             * shove the live view sideways.
-             */}
-            <div
-              className="flex h-full max-h-full min-w-0 shrink-0 items-center"
-            >
-              <div
-                className="flex max-h-full flex-col"
-                style={{
-                  width: desktopLayout
-                    ? 'min(calc(100cqw - 9.5rem), calc((100cqh - 3.25rem) * 3 / 2))'
-                    : 'min(100cqw, calc((100cqh - 5.75rem) * 3 / 2))',
-                }}
-              >
-                <div
-                  ref={firstPersonRef}
-                  className="relative aspect-[3/2] w-full touch-none overflow-hidden bg-[#14181f]"
-                  style={{ touchAction: 'none' }}
-                  {...locomotion.surfaceHandlers}
-                  onPointerDown={(event) => {
-                    setControlsHintDismissed(true);
-                    locomotion.surfaceHandlers.onPointerDown(event);
-                  }}
-                >
-                  {assetsReady ? (
-                    <ThinLensSensorCanvas
-                      trees={trees}
-                      cameraView={camera}
-                      focalLength={focalLength}
-                      fNumber={fNumber}
-                      focusDistance={focusDistance}
-                      exposureBrightness={exposureBrightness}
-                      isoNoiseOpacity={isoGrain.opacity}
-                      isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
-                      onAutoFocusMeters={onFocusMetersChange}
-                      onAutoFocusPick={onAutoFocusPick}
-                      disableLeftButtonAutoFocus
-                      registerCenterAutoFocus={registerCenterAutoFocus}
-                      shutterSignal={shutterSignal}
-                      onReady={onSensorReady}
-                      onLoadProgress={onSceneLoadProgress}
-                    />
-                  ) : null}
-                  <FieldCameraViewfinderOverlay
-                    focalLength={focalLength}
-                    apertureFNumber={fNumber}
-                    focusMeters={focusMeters}
-                    shutterLabel={shutterLabel}
-                    iso={iso}
-                    exposureAdjustMode={locomotion.exposureAdjustMode}
-                    afPick={afPick}
-                    focusSettled={focusSettled}
-                  />
-                  {locomotion.stickVisual ? (
-                    <VirtualStick
-                      visual={locomotion.stickVisual}
-                      radius={locomotion.stickRadius}
-                    />
-                  ) : null}
-                  {coarsePointer ? (
-                    <FieldCameraTouchShutter
-                      onShutter={onShutter}
-                    />
-                  ) : null}
-                  {showControlsHint ? (
-                    <FieldCameraControlsHint
-                      coarsePointer={coarsePointer}
-                    />
-                  ) : null}
-                  <FieldCameraShutterOverlay
-                    signal={shutterSignal}
-                  />
-                </div>
-                <FieldCameraHud
-                  {...hudProps}
-                  variant="letterbox"
-                  leading={(
-                    <ViewModeToggle
-                      viewMode={viewMode}
-                      onViewModeChange={handleViewModeChange}
-                      placement="inline"
-                    />
-                  )}
-                />
-              </div>
-            </div>
-            {desktopLayout ? (
-              <div
-                className="h-full min-w-[8rem] flex-1 py-2"
-              >
-                <FieldCameraFilmstrip
-                  photos={photos}
-                  orientation="vertical"
-                />
-              </div>
-            ) : null}
-          </div>
-          {loadingOverlay}
-        </div>
-        {!desktopLayout && photos.length > 0 ? (
-          <FieldCameraFilmstrip
-            photos={photos}
-            orientation="horizontal"
-          />
-        ) : null}
-      </div>
-    );
-  }
+  const firstPersonWidth = desktopLayout
+    ? 'min(calc(100cqw - 9.5rem), calc(100cqh * 3 / 2))'
+    : 'min(calc(100cqw - 1rem), calc(100cqh * 3 / 2))';
+  const showBelowFilmstrip = photos.length > 0 && !desktopLayout;
+  const viewToggle = (
+    <ViewModeToggle
+      viewMode={viewMode}
+      onViewModeChange={onViewModeChange}
+    />
+  );
+  const stageClassName =
+    'relative flex h-[min(78vh,720px)] min-h-[320px] w-full items-stretch justify-start overflow-hidden rounded-xl border border-border-color bg-black [container-type:size]';
+  const sceneColumnClass = desktopLayout
+    ? 'relative flex h-full min-h-0 shrink-0 flex-col bg-black'
+    : 'relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-black';
+  const sceneViewportClass = 'relative min-h-0 flex-1 overflow-hidden rounded-lg bg-[#14181f]';
+  const sceneColumnStyle = desktopLayout ? { width: firstPersonWidth } : undefined;
+  const liveSensor = assetsReady ? (
+    <ThinLensSensorCanvas
+      trees={trees}
+      forestPoses={forestPoses}
+      cameraView={camera}
+      focalLength={focalLength}
+      fNumber={fNumber}
+      focusDistance={focusDistance}
+      exposureBrightness={exposureBrightness}
+      isoNoiseOpacity={isoGrain.opacity}
+      isoNoiseChroma={Math.max(0.55, isoGrain.chromaStrength)}
+      pointerEvents={thirdPerson ? 'none' : 'auto'}
+      onAutoFocusMeters={onFocusMetersChange}
+      onAutoFocusPick={onAutoFocusPick}
+      disableLeftButtonAutoFocus
+      registerCenterAutoFocus={registerCenterAutoFocus}
+      shutterSignal={shutterSignal}
+      onReady={onSensorReady}
+      onLoadProgress={onSceneLoadProgress}
+    />
+  ) : null;
 
   return (
     <div
       className="flex w-full flex-col"
     >
       <div
-        className="relative h-[min(78vh,720px)] min-h-[320px] w-full overflow-hidden rounded-xl border border-border-color bg-[#9aa3b2]"
+        className={stageClassName}
         aria-labelledby={summaryId}
         data-prevent-pull-refresh=""
       >
         <div
-          ref={benchRef}
-          className="absolute inset-0"
+          className="relative z-10 flex h-full w-full items-stretch justify-start gap-2 px-2 py-2"
         >
-          {assetsReady ? (
-            <Canvas
-              orthographic
-              shadows
-              dpr={[1, 1.25]}
-              gl={THIN_LENS_BENCH_GL_PROPS}
-              style={{ touchAction: 'none', width: '100%', height: '100%' }}
-              onCreated={({ gl }) => {
-                gl.setClearColor('#5a7388', 1);
-                gl.shadowMap.enabled = true;
-                gl.shadowMap.type = PCFShadowMap;
-                gl.shadowMap.autoUpdate = false;
-                gl.shadowMap.needsUpdate = true;
-              }}
-            >
-              <BenchScene
-                trees={trees}
-                cameraView={camera}
-                focalLength={focalLength}
-                fNumber={fNumber}
-                focusDistance={focusDistance}
-                panX={panX}
-                panZ={panZ}
-                viewScale={viewScale}
-                lookY={ISO_LOOK_Y_DEFAULT}
-                yaw={viewYaw}
-                tilt={viewTilt}
-                onTreeMove={onTreeMove}
-                onCameraMove={onCameraMove}
-                setPan={setPan}
-                setViewScale={setViewScale}
-                eventRoot={benchRef}
-                onReady={onBenchReady}
-                onLoadProgress={onSceneLoadProgress}
-              />
-            </Canvas>
-          ) : null}
-        </div>
-
-        <div
-          className="pointer-events-none absolute right-2 top-2 z-20 w-[min(34%,220px)] overflow-hidden rounded-lg border border-white/25 bg-[#14181f] shadow-lg"
-          style={{ aspectRatio: SENSOR_PANEL_ASPECT }}
-        >
-          {assetsReady ? (
-            <ThinLensSensorCanvas
-              trees={trees}
-              cameraView={camera}
-              focalLength={focalLength}
-              fNumber={fNumber}
-              focusDistance={focusDistance}
-              exposureBrightness={exposureBrightness}
-              isoNoiseOpacity={isoGrain.opacity}
-              isoNoiseChroma={Math.max(0.85, isoGrain.chromaStrength)}
-              pointerEvents="none"
-              onReady={onPipReady}
-              onLoadProgress={onSceneLoadProgress}
-            />
-          ) : null}
-          <p
-            className="pointer-events-none absolute bottom-1 left-2 right-2 text-[10px] font-medium tracking-wide text-white/55"
+          {/**
+           * Column width fits the stage; the HUD sits below the rounded
+           * viewport so canvases never paint under the toolbar.
+           * Desktop always leaves a right rail so the first shot does not
+           * shove the live view sideways.
+           */}
+          <div
+            className={sceneColumnClass}
+            style={sceneColumnStyle}
           >
-            Live view
-          </p>
+            <div
+              className={sceneViewportClass}
+            >
+              {benchMounted && assetsReady ? (
+                <div
+                  ref={benchRef}
+                  className={
+                    thirdPerson
+                      ? `absolute inset-0 ${benchCursor === 'grabbing'
+                        ? 'cursor-grabbing'
+                        : benchCursor === 'grab'
+                          ? 'cursor-grab'
+                          : ''
+                      }`
+                      : 'pointer-events-none invisible absolute inset-0'
+                  }
+                  aria-hidden={!thirdPerson}
+                >
+                  <Canvas
+                    orthographic
+                    shadows
+                    frameloop={thirdPerson || !benchReady ? 'always' : 'never'}
+                    dpr={[1, 1.25]}
+                    gl={THIN_LENS_BENCH_GL_PROPS}
+                    style={{
+                      touchAction: 'none',
+                      width: '100%',
+                      height: '100%',
+                      cursor: benchCursor || undefined,
+                    }}
+                    onCreated={({ gl }) => {
+                      gl.setClearColor('#5a7388', 1);
+                      gl.shadowMap.enabled = true;
+                      gl.shadowMap.type = PCFShadowMap;
+                      gl.shadowMap.autoUpdate = false;
+                      gl.shadowMap.needsUpdate = true;
+                    }}
+                  >
+                    <BenchScene
+                      trees={trees}
+                      forestPoses={forestPoses}
+                      cameraView={camera}
+                      focalLength={focalLength}
+                      fNumber={fNumber}
+                      focusDistance={focusDistance}
+                      panX={panX}
+                      panZ={panZ}
+                      viewScale={viewScale}
+                      lookY={ISO_LOOK_Y_DEFAULT}
+                      yaw={viewYaw}
+                      tilt={viewTilt}
+                      onTreeMove={onTreeMove}
+                      onForestMove={onForestMove}
+                      onCameraPivotMove={onCameraPivotMove}
+                      onCameraAimChange={animateCameraAim}
+                      onFocusMetersChange={onFocusMetersChange}
+                      setPan={setPan}
+                      setViewScale={setViewScale}
+                      onOrbit={onBenchOrbit}
+                      eventRoot={benchRef}
+                      interactive={thirdPerson}
+                      onReady={onBenchReady}
+                      onLoadProgress={onBenchLoadProgress}
+                      onCursorChange={onBenchCursorChange}
+                    />
+                  </Canvas>
+                </div>
+              ) : null}
+              <div
+                ref={firstPersonRef}
+                className={
+                  thirdPerson
+                    ? 'pointer-events-none absolute right-2 top-2 z-20 w-[min(34%,220px)] overflow-hidden rounded-lg border border-white/25 bg-[#14181f] shadow-lg'
+                    : 'absolute inset-0 z-10 touch-none overflow-hidden rounded-lg bg-[#14181f]'
+                }
+                style={
+                  thirdPerson
+                    ? { aspectRatio: SENSOR_PANEL_ASPECT, touchAction: 'none' }
+                    : { touchAction: 'none' }
+                }
+                {...(thirdPerson ? {} : locomotion.surfaceHandlers)}
+                onPointerDown={thirdPerson ? undefined : (event) => {
+                  setControlsHintDismissed(true);
+                  locomotion.surfaceHandlers.onPointerDown(event);
+                }}
+              >
+                {liveSensor}
+                {thirdPerson ? (
+                  <p
+                    className="pointer-events-none absolute bottom-1 left-2 right-2 text-[10px] font-medium tracking-wide text-white/55"
+                  >
+                    Live view
+                  </p>
+                ) : (
+                  <>
+                    <FieldCameraViewfinderOverlay
+                      focalLength={focalLength}
+                      apertureFNumber={fNumber}
+                      focusMeters={focusMeters}
+                      shutterLabel={shutterLabel}
+                      iso={iso}
+                      exposureAdjustMode={locomotion.exposureAdjustMode}
+                      afPick={afPick}
+                      focusSettled={focusSettled}
+                    />
+                    {locomotion.stickVisual ? (
+                      <VirtualStick
+                        visual={locomotion.stickVisual}
+                        radius={locomotion.stickRadius}
+                      />
+                    ) : null}
+                    {coarsePointer ? (
+                      <FieldCameraTouchShutter
+                        onShutter={onShutter}
+                      />
+                    ) : null}
+                    {showControlsHint ? (
+                      <FieldCameraControlsHint
+                        coarsePointer={coarsePointer}
+                      />
+                    ) : null}
+                    <FieldCameraShutterOverlay
+                      signal={shutterSignal}
+                    />
+                  </>
+                )}
+              </div>
+              {thirdPerson ? (
+                <>
+                  <PlaygroundCameraControls
+                    className="bottom-2 left-2"
+                    onRaise={raiseCamera}
+                    onLower={lowerCamera}
+                    onTurnLeft={turnCameraLeft}
+                    onTurnRight={turnCameraRight}
+                    onTiltUp={tiltCameraUp}
+                    onTiltDown={tiltCameraDown}
+                    onReset={resetCameraAim}
+                  />
+                  <BenchViewPanel
+                    className="bottom-2 right-2"
+                    open={benchViewOpen}
+                    onToggle={() => setBenchViewOpen((value) => !value)}
+                    onTurnLeft={turnViewLeft}
+                    onTurnRight={turnViewRight}
+                    onSteeper={tiltViewSteeper}
+                    onShallower={tiltViewShallower}
+                    onReset={resetViewPose}
+                  />
+                </>
+              ) : null}
+            </div>
+            <FieldCameraHud
+              {...hudProps}
+              leading={viewToggle}
+            />
+          </div>
+          {desktopLayout ? (
+            <div
+              className="flex h-full min-w-[8rem] flex-1 flex-col"
+            >
+              <FieldCameraFilmstrip
+                photos={photos}
+                orientation="vertical"
+              />
+            </div>
+          ) : null}
         </div>
-
-        <ViewModeToggle
-          viewMode={viewMode}
-          onViewModeChange={handleViewModeChange}
-        />
-        <PlaygroundCameraControls
-          className="bottom-28 left-2"
-          onRaise={raiseCamera}
-          onLower={lowerCamera}
-          onTurnLeft={turnCameraLeft}
-          onTurnRight={turnCameraRight}
-          onTiltUp={tiltCameraUp}
-          onTiltDown={tiltCameraDown}
-          onReset={resetCameraAim}
-        />
-        <BenchViewPanel
-          className="bottom-28 right-2"
-          open={benchViewOpen}
-          onToggle={() => setBenchViewOpen((value) => !value)}
-          onTurnLeft={turnViewLeft}
-          onTurnRight={turnViewRight}
-          onSteeper={tiltViewSteeper}
-          onShallower={tiltViewShallower}
-          onReset={resetViewPose}
-        />
-        <FieldCameraHud
-          {...hudProps}
-          variant="strip"
-        />
         {loadingOverlay}
       </div>
-      {photos.length > 0 ? (
+      {showBelowFilmstrip ? (
         <FieldCameraFilmstrip
           photos={photos}
           orientation="horizontal"

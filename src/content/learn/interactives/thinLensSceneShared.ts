@@ -208,9 +208,11 @@ export type ThinLensCameraView = {
   /**
    * Aim of the playground camera (and live view). `yaw`/`pitch` 0 = look −X,
    * level; positive yaw turns toward −Z; positive pitch looks up.
+   * `roll` banks around the look axis (radians).
    */
   yaw: number;
   pitch: number;
+  roll: number;
 };
 
 /** Look direction for the playground / live-view camera. */
@@ -224,6 +226,18 @@ export function playgroundLookDirection(
   out.y = Math.sin(pitch);
   out.z = -cosPitch * Math.sin(yaw);
   return out;
+}
+
+/** Inverse of {@link playgroundLookDirection}: yaw/pitch that look along `dir`. */
+export function playgroundAimFromDirection(
+  dir: { x: number; y: number; z: number },
+): { yaw: number; pitch: number } {
+  const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+  const y = dir.y / len;
+  return {
+    yaw: Math.atan2(-dir.z / len, -dir.x / len),
+    pitch: Math.asin(clamp(y, -1, 1)),
+  };
 }
 
 /** Soft ceiling for terrain peaks (see thinLensTerrain TERRAIN_AMPLITUDE). */

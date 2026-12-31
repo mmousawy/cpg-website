@@ -31,7 +31,10 @@ import {
 } from 'three';
 
 import { waitAnimationFrames } from './fieldCameraCapture';
-import FieldCameraShutterFlashController from './FieldCameraShutterFlashController';
+import FieldCameraCaptureDriver from './FieldCameraCaptureDriver';
+import FieldCameraSensorInvalidateBridge from './FieldCameraSensorInvalidateBridge';
+import { fieldCameraSensorRuntime } from './fieldCameraSensorRuntime';
+import { getFieldCameraCaptureRequest } from './fieldCameraCapture';
 import ThinLensAtmosphericFogPass from './ThinLensAtmosphericFogPass';
 import {
   ThinLensIsoNoise,
@@ -70,10 +73,12 @@ import {
   type ThinLensCameraView,
   type ThinLensTreeView,
 } from './thinLensSceneShared';
+import type { ForestTreePose } from './thinLensTreeModels';
 
 const _lookDir = new Vector3();
 const _frontLocal = new Vector3();
 const _aimQuat = new Quaternion();
+const _bankQuat = new Quaternion();
 const _negX = new Vector3(-1, 0, 0);
 
 /** Must stay in sync with postprocessing `length(viewPosition)` + `focusDistance`. */
@@ -335,6 +340,9 @@ function SensorCameraRig({
     gl.setClearColor('#51697c', 1);
     playgroundLookDirection(cameraView.yaw, cameraView.pitch, _lookDir);
     _aimQuat.setFromUnitVectors(_negX, _lookDir);
+    if (cameraView.roll !== 0) {
+      _aimQuat.premultiply(_bankQuat.setFromAxisAngle(_lookDir, cameraView.roll));
+    }
     // Front glass in barrel-local space, then into world via the same aim.
     _frontLocal
       .set(cameraView.frontLensX - cameraView.barrelFrontX, 0, 0)
@@ -350,6 +358,9 @@ function SensorCameraRig({
       camera.position.y + _lookDir.y * 200,
       camera.position.z + _lookDir.z * 200,
     );
+    if (cameraView.roll !== 0) {
+      camera.rotateOnWorldAxis(_lookDir, cameraView.roll);
+    }
     camera.fov = sensorVerticalFovDegrees(focalLength);
     camera.aspect = size.width / Math.max(size.height, 1);
     camera.near = 2;
@@ -432,6 +443,7 @@ const SensorEffects = memo(function SensorEffects({
     <>
       <ThinLensLensFlareDrive
         fNumber={fNumber}
+        focalLength={focalLength}
       />
       {/* MSAA off so depth matches grass silhouettes for thin-lens CoC. */}
       <EffectComposer
@@ -474,6 +486,7 @@ const SensorEffects = memo(function SensorEffects({
 
 export type ThinLensSensorCanvasProps = {
   trees: readonly ThinLensTreeView[];
+  forestPoses?: readonly ForestTreePose[];
   cameraView: ThinLensCameraView;
   focalLength: number;
   fNumber: number;
@@ -692,6 +705,7 @@ function SensorRendererSizeGuard() {
   const scratch = useRef(new Vector2());
 
   useFrame(() => {
+    if (getFieldCameraCaptureRequest()) return;
     const current = gl.getSize(scratch.current);
     if (
       Math.abs(current.x - size.width) > 0.5
@@ -781,6 +795,7 @@ const SensorWarmup = memo(function SensorWarmup({
 
 function SensorScene({
   trees,
+  forestPoses,
   cameraView,
   focalLength,
   fNumber,
@@ -819,6 +834,7 @@ function SensorScene({
         <ThinLensWorld
           mode="sensor"
           trees={trees}
+          forestPoses={forestPoses}
           camera={cameraView}
           focalLength={focalLength}
           fNumber={fNumber}
@@ -836,9 +852,8 @@ function SensorScene({
           registerCenterAutoFocus={registerCenterAutoFocus}
         />
       ) : null}
-      <FieldCameraShutterFlashController
-        signal={shutterSignal}
-      />
+      <FieldCameraSensorInvalidateBridge />
+      <FieldCameraCaptureDriver />
       <SensorRendererSizeGuard />
       <SensorWarmup
         worldReady={worldReady}
@@ -857,11 +872,20 @@ function SensorScene({
 
 export default function ThinLensSensorCanvas(props: ThinLensSensorCanvasProps) {
   const { pointerEvents = 'auto', className, ...sceneProps } = props;
+  const [captureDprOverride, setCaptureDprOverride] = useState<number | null>(null);
+  useEffect(() => {
+    fieldCameraSensorRuntime.applyCaptureDpr = setCaptureDprOverride;
+    return () => {
+      fieldCameraSensorRuntime.applyCaptureDpr = null;
+    };
+  }, []);
+  const canvasDpr = captureDprOverride ?? [1, 1.25];
+
   return (
     <Canvas
       className={className}
       shadows
-      dpr={[1, 1.25]}
+      dpr={canvasDpr}
       gl={THIN_LENS_SENSOR_GL_PROPS}
       camera={{ fov: 40, near: 2, far: SENSOR_CLIP_FAR, position: [0, 0, 5] }}
       style={{ width: '100%', height: '100%', pointerEvents }}

@@ -8,16 +8,29 @@ import {
   ShaderChunk,
   Vector2,
   Vector3,
+  type DataTexture,
   type Material,
   type MeshStandardMaterial,
   type MeshLambertMaterial,
 } from 'three';
+
+import { getCloudShadowTexture } from './thinLensMeadowTextures';
 
 /** Shared across every cloud-aware shader. */
 export const cloudShadowTimeUniform = { value: 0 };
 
 /** Per page load — offsets procedural cloud layout (declared in CLOUD_SHADOW_GLSL). */
 export const cloudLayoutSeedUniform = { value: new Vector2() };
+
+let cloudShadowMapUniform: { value: DataTexture } | null = null;
+
+/** Shared scrolling grayscale tile sampled by every ground-level cloud shadow. */
+export function getCloudShadowMapUniform(): { value: DataTexture } {
+  if (!cloudShadowMapUniform) {
+    cloudShadowMapUniform = { value: getCloudShadowTexture() };
+  }
+  return cloudShadowMapUniform;
+}
 
 let cloudLayoutSeedReady = false;
 
@@ -53,6 +66,7 @@ export function thinLensSunDirection(_time: number, target: Vector3): Vector3 {
 export const CLOUD_SHADOW_GLSL = /* glsl */ `
 uniform float uCloudTime;
 uniform vec2 uCloudSeed;
+uniform sampler2D uCloudMap;
 const float TL_GROUND_Y = -70.0;
 /** Sky + ground shadow coverage (lower = less cloud). Original Shadertoy: 0.38. */
 const float TL_CLOUDY = 0.30;
@@ -183,17 +197,33 @@ float tlPerlinFbm(vec2 p) {
 }
 
 vec2 thinLensCloudDriftUv(vec2 worldXZ, float time) {
-  return worldXZ * 0.00235 + vec2(time * 0.011, time * 0.0045);
+  vec2 seed = uCloudSeed * 0.00041;
+  return worldXZ * 0.00105 + seed + vec2(time * 0.0038, time * 0.0022);
 }
 
-float thinLensCloudBanksFromUv(vec2 uv) {
-  return 0.0;
+float thinLensCloudMapBlur(vec2 uv) {
+  float r = 0.022;
+  float s = texture2D(uCloudMap, uv).r * 0.28;
+  s += texture2D(uCloudMap, uv + vec2( r,  0.0)).r * 0.12;
+  s += texture2D(uCloudMap, uv + vec2(-r,  0.0)).r * 0.12;
+  s += texture2D(uCloudMap, uv + vec2( 0.0,  r)).r * 0.12;
+  s += texture2D(uCloudMap, uv + vec2( 0.0, -r)).r * 0.12;
+  s += texture2D(uCloudMap, uv + vec2( r,  r) * 0.72).r * 0.06;
+  s += texture2D(uCloudMap, uv + vec2(-r,  r) * 0.72).r * 0.06;
+  s += texture2D(uCloudMap, uv + vec2( r, -r) * 0.72).r * 0.06;
+  s += texture2D(uCloudMap, uv + vec2(-r, -r) * 0.72).r * 0.06;
+  return s;
 }
 
+/** Scrolling 2D coverage: large banks plus a slower inner breakup. */
 float thinLensCloudCoverWorld(vec2 worldXZ, float time) {
-  vec3 pos = vec3(worldXZ.x * 18.0, TL_CAM_H + TL_CLOUD_H0 + 800.0, worldXZ.y * 18.0);
-  float cld = tlCloudSTSky(pos + tlCloudWind(time) + tlCloudSeedShift(), time) * TL_CLOUDY;
-  return clamp(cld, 0.0, 1.0);
+  vec2 uv = thinLensCloudDriftUv(worldXZ, time);
+  float banks = thinLensCloudMapBlur(uv);
+  float inner = thinLensCloudMapBlur(
+    uv * 1.85 + vec2(time * 0.0016, -time * 0.0011) + 0.31
+  );
+  float cover = banks * 0.78 + inner * 0.22;
+  return smoothstep(0.16, 0.78, cover);
 }
 
 /**
@@ -286,7 +316,7 @@ vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
 
 float thinLensCloudShadow(vec2 worldXZ, float time) {
   float dens = thinLensCloudCoverWorld(worldXZ, time);
-  return mix(1.0, 0.74, dens);
+  return mix(1.0, 0.60, dens);
 }
 `;
 
@@ -300,12 +330,100 @@ type PatchableMaterial = Material & {
   customProgramCacheKey?: () => string;
 };
 
+/**
+ * Three r182+ PCF is a 5-tap Vogel disk rotated by interleaved gradient
+ * noise. On the live meadow that reads as grainy, crawling shadow edges.
+ * Keep hardware comparison sampling, but average a fixed 16-tap disk.
+ */
+const STOCK_PCF_GETSHADOW = /* glsl */ `float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+			float shadow = 1.0;
+			shadowCoord.xyz /= shadowCoord.w;
+			#ifdef USE_REVERSED_DEPTH_BUFFER
+				shadowCoord.z -= shadowBias;
+			#else
+				shadowCoord.z += shadowBias;
+			#endif
+			bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+			bool frustumTest = inFrustum && shadowCoord.z <= 1.0;
+			if ( frustumTest ) {
+				vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+				vec2 radius = shadowRadius * texelSize;
+				float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+				shadow = (
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )
+				) * 0.2;
+			}
+			return mix( 1.0, shadow, shadowIntensity );
+		}`;
+
+const STABLE_PCF_GETSHADOW = /* glsl */ `float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+			float shadow = 1.0;
+			shadowCoord.xyz /= shadowCoord.w;
+			#ifdef USE_REVERSED_DEPTH_BUFFER
+				shadowCoord.z -= shadowBias;
+			#else
+				shadowCoord.z += shadowBias;
+			#endif
+			bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+			bool frustumTest = inFrustum && shadowCoord.z <= 1.0;
+			if ( frustumTest ) {
+				vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+				vec2 radius = max( shadowRadius, 1.0 ) * texelSize;
+				shadow = (
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 5, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 6, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 7, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 8, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 9, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 10, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 11, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 12, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 13, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 14, 16, 0.0 ) * radius, shadowCoord.z ) ) +
+					texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 15, 16, 0.0 ) * radius, shadowCoord.z ) )
+				) * 0.0625;
+			}
+			return mix( 1.0, shadow, shadowIntensity );
+		}`;
+
+let stableShadowFilterInstalled = false;
+
+/** Patch the shared PCF chunk before meadow / grass materials compile. */
+export function installStableShadowFilter(): void {
+  if (stableShadowFilterInstalled) return;
+  const chunk = ShaderChunk.shadowmap_pars_fragment.replace(/\r\n/g, '\n');
+  const stock = STOCK_PCF_GETSHADOW.replace(/\r\n/g, '\n');
+  const stable = STABLE_PCF_GETSHADOW.replace(/\r\n/g, '\n');
+  if (chunk.includes(stable)) {
+    stableShadowFilterInstalled = true;
+    return;
+  }
+  if (!chunk.includes(stock)) {
+    if (chunk.includes('vogelDiskSample( 4, 5, phi )')) {
+      console.warn('thinLensCloudShadows: PCF chunk changed; stable shadow filter was not installed.');
+    }
+    return;
+  }
+  ShaderChunk.shadowmap_pars_fragment = chunk.replace(stock, stable);
+  stableShadowFilterInstalled = true;
+}
+
+installStableShadowFilter();
+
 const DIR_SHADOW_LINE =
   'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
 
 const DIR_SHADOW_CLOUD_COMPOSE = /* glsl */ `float tlMapShadow = ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
-		float tlDens = thinLensCloudCoverWorld(vCloudWorldPos.xz, uCloudTime);
-		directLight.color *= tlMapShadow * mix(1.0, 0.74, tlDens);`;
+		directLight.color *= tlMapShadow * thinLensCloudShadow(vCloudWorldPos.xz, uCloudTime);`;
 
 /**
  * Cloud dapples on Lambert / Standard. Tree shadow maps stay, but are lifted
@@ -324,6 +442,7 @@ export function applyCloudShadows(material: Material): void {
     prev?.(shader);
     shader.uniforms.uCloudTime = cloudShadowTimeUniform;
     shader.uniforms.uCloudSeed = cloudLayoutSeedUniform;
+    shader.uniforms.uCloudMap = getCloudShadowMapUniform();
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -357,7 +476,7 @@ varying vec3 vCloudWorldPos;`,
       .replace('#include <lights_fragment_begin>', lightsBegin);
   };
 
-  mat.customProgramCacheKey = () => 'thinLensCloudShadows-v40-uniform-in-chunk';
+  mat.customProgramCacheKey = () => 'thinLensCloudShadows-v42-soft-slow-clouds';
 }
 
 export function cloudShadowMultiplyGlsl(

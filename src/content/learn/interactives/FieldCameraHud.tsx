@@ -210,9 +210,7 @@ export type FieldCameraHudProps = {
   onFocalLengthNudge?: (deltaMm: number) => void;
   focusMeters: number | null;
   onFocusMetersChange: (meters: number | null) => void;
-  /** Compact strip for third-person (no letterbox). */
-  variant?: 'letterbox' | 'strip';
-  /** Optional control nestled in the letterbox bar (e.g. view toggle). */
+  /** Optional control nestled in the HUD bar (e.g. view toggle). */
   leading?: ReactNode;
 };
 
@@ -228,7 +226,6 @@ export default function FieldCameraHud({
   onFocalLengthNudge,
   focusMeters,
   onFocusMetersChange,
-  variant = 'letterbox',
   leading,
 }: FieldCameraHudProps) {
   const clampFocal = (mm: number) => (
@@ -330,24 +327,9 @@ export default function FieldCameraHud({
     />
   );
 
-  if (variant === 'strip') {
-    return (
-      <div
-        className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end gap-x-3 gap-y-1 bg-black px-3 py-2"
-        onPointerDown={(event) => event.stopPropagation()}
-      >
-        {apertureField}
-        {shutterField}
-        {isoField}
-        {focalField}
-        {focusField}
-      </div>
-    );
-  }
-
   return (
     <div
-      className="pointer-events-auto z-20 flex w-full shrink-0 flex-wrap items-end gap-x-3 gap-y-1.5 bg-black px-2 py-1.5"
+      className="pointer-events-auto z-20 flex w-full shrink-0 flex-wrap items-end gap-x-3 gap-y-1 bg-black pt-1.5"
       onPointerDown={(event) => event.stopPropagation()}
     >
       {leading ? (
@@ -357,15 +339,11 @@ export default function FieldCameraHud({
           {leading}
         </div>
       ) : null}
-      <div
-        className="flex min-w-0 flex-1 flex-wrap items-end gap-x-3 gap-y-1.5"
-      >
-        {apertureField}
-        {shutterField}
-        {isoField}
-        {focalField}
-        {focusField}
-      </div>
+      {apertureField}
+      {shutterField}
+      {isoField}
+      {focalField}
+      {focusField}
     </div>
   );
 }

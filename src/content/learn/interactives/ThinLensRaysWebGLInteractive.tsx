@@ -61,6 +61,10 @@ import {
 } from './thinLensSceneShared';
 import { terrainOffsetY } from './thinLensTerrain';
 import { buildFieldCameraColliders } from './fieldCameraCollision';
+import {
+  buildRandomForestPoses,
+  type ForestTreePose,
+} from './thinLensTreeModels';
 import { useAnimatedFocusMeters } from './useAnimatedFocusMeters';
 import { useAnimatedFocalLength } from './useAnimatedFocalLength';
 import FieldCameraLoadingOverlay, {
@@ -125,6 +129,7 @@ export default function ThinLensRaysWebGLInteractive() {
   const [cameraHoverY, setCameraHoverY] = useState(CAMERA_HOVER_DEFAULT);
   const [cameraYaw, setCameraYaw] = useState(0);
   const [cameraPitch, setCameraPitch] = useState(0);
+  const [cameraRoll, setCameraRoll] = useState(0);
   const [cameraLateralZ, setCameraLateralZ] = useState(CAMERA_DEFAULT_LATERAL_Z);
   /** Walk pivot (barrel front) — zoom only slides the sensor along the barrel. */
   const [walkBarrelFrontX, setWalkBarrelFrontX] = useState(
@@ -149,6 +154,19 @@ export default function ThinLensRaysWebGLInteractive() {
         lateralZ: TREE_LATERAL_Z.near,
       },
     };
+  });
+
+  const [forestPoses, setForestPoses] = useState<ForestTreePose[]>(() => {
+    const barrelLen = zoomBarrelLength(FOCAL_LENGTH_LIMITS.min);
+    const nearX = 380 - barrelLen - NEAR_TREE_GAP;
+    const keepOut = TREE_IDS.map((id) => ({
+      worldX: id === 'near' ? nearX : nearX - TREE_INITIAL_GAP[id],
+      lateralZ: TREE_LATERAL_Z[id],
+    }));
+    return buildRandomForestPoses({
+      groundY: GROUND_Y,
+      keepOut,
+    });
   });
 
   const zoomSeparation = zoomGroupSeparation(focalLength);
@@ -177,8 +195,8 @@ export default function ThinLensRaysWebGLInteractive() {
   ), [treePoses]);
 
   const walkColliders = useMemo(
-    () => buildFieldCameraColliders(treeViews),
-    [treeViews],
+    () => buildFieldCameraColliders(treeViews, forestPoses),
+    [forestPoses, treeViews],
   );
 
   const cameraWorldY = (
@@ -198,12 +216,14 @@ export default function ThinLensRaysWebGLInteractive() {
     lateralZ: cameraLateralZ,
     yaw: cameraYaw,
     pitch: cameraPitch,
+    roll: cameraRoll,
   }), [
     apertureHalfHeight,
     apertureX,
     barrelFrontX,
     cameraLateralZ,
     cameraPitch,
+    cameraRoll,
     cameraWorldY,
     cameraYaw,
     frontLensX,
@@ -233,6 +253,18 @@ export default function ThinLensRaysWebGLInteractive() {
     }));
   }, []);
 
+  const onForestMove = useCallback((key: string, worldX: number, lateralZ: number) => {
+    setForestPoses((prev) => prev.map((pose) => {
+      if (pose.key !== key) return pose;
+      return {
+        ...pose,
+        worldX,
+        lateralZ,
+        worldY: GROUND_Y + terrainOffsetY(worldX, lateralZ),
+      };
+    }));
+  }, []);
+
   const onCameraMove = useCallback((sensorX: number, lateralZ: number) => {
     const fl = focalLengthRef.current;
     const clamped = clampCameraToGroundGrid(sensorX, lateralZ, fl);
@@ -251,18 +283,14 @@ export default function ThinLensRaysWebGLInteractive() {
     setCameraHoverY(clamp(hoverY, CAMERA_HOVER_MIN, CAMERA_HOVER_MAX));
   }, []);
 
-  const onCameraAimChange = useCallback((yaw: number, pitch: number) => {
+  const onCameraAimChange = useCallback((yaw: number, pitch: number, roll?: number) => {
     setCameraYaw(yaw);
     setCameraPitch(clamp(pitch, CAMERA_PITCH_MIN, CAMERA_PITCH_MAX));
+    if (roll !== undefined) {
+      setCameraRoll(roll);
+    }
   }, []);
 
-  const summary = useMemo(() => {
-    const focusLabel = formatFocusMeters(focusMeters);
-    if (viewMode === 'first') {
-      return `Live viewfinder focused at ${focusLabel}. Walk the meadow (WASD or the left stick), look around, and set aperture, shutter, and ISO in the letterbox.`;
-    }
-    return `Bench view · focus ${focusLabel}. Drag the camera and trees; the live sensor sits in the corner.`;
-  }, [focusMeters, viewMode]);
 
   return (
     <div
@@ -280,6 +308,8 @@ export default function ThinLensRaysWebGLInteractive() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         onTreeMove={onTreeMove}
+        forestPoses={forestPoses}
+        onForestMove={onForestMove}
         onCameraMove={onCameraMove}
         onCameraPivotMove={onCameraPivotMove}
         cameraHoverY={cameraHoverY}
@@ -298,14 +328,6 @@ export default function ThinLensRaysWebGLInteractive() {
         onFocusMetersChange={setFocusMeters}
         walkColliders={walkColliders}
       />
-
-      <p
-        id={summaryId}
-        className="text-sm leading-relaxed text-foreground/85"
-        aria-live="polite"
-      >
-        {summary}
-      </p>
     </div>
   );
 }

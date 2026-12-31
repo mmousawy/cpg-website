@@ -4,10 +4,11 @@ import { useEffect, useRef } from 'react';
 
 import { prefersReducedMotion } from '@/utils/reduceMotion';
 
+import { fieldCameraSensorRuntime } from './fieldCameraSensorRuntime';
 import {
-  FIELD_CAMERA_SHUTTER_EFFECT_MS,
-  FIELD_CAMERA_SHUTTER_HOLD_MS,
+  fieldCameraShutterEffectMs,
   fieldCameraShutterFlashAmounts,
+  fieldCameraShutterFlashState,
 } from './fieldCameraShutterFlashState';
 
 export default function FieldCameraShutterOverlay({
@@ -26,21 +27,33 @@ export default function FieldCameraShutterOverlay({
     }
 
     const reducedMotion = prefersReducedMotion();
-    const durationMs = reducedMotion
-      ? FIELD_CAMERA_SHUTTER_HOLD_MS
-      : FIELD_CAMERA_SHUTTER_EFFECT_MS;
-    const startedAt = performance.now();
+    const holdMs = fieldCameraShutterFlashState.exposureHoldMs;
+    const startedAt = fieldCameraShutterFlashState.startedAt;
+    const durationMs = fieldCameraShutterEffectMs(holdMs, reducedMotion);
     let frame = 0;
 
     const tick = (now: number) => {
       const elapsed = now - startedAt;
-      const { overlay } = fieldCameraShutterFlashAmounts(elapsed, reducedMotion);
-      node.style.opacity = String(overlay);
+      const amounts = fieldCameraShutterFlashAmounts(
+        elapsed,
+        holdMs,
+        reducedMotion,
+      );
+      fieldCameraShutterFlashState.dim = amounts.dim;
+      fieldCameraShutterFlashState.overlay = amounts.overlay;
+      node.style.opacity = String(amounts.overlay);
+      fieldCameraSensorRuntime.invalidate?.();
+
       if (elapsed < durationMs) {
         frame = requestAnimationFrame(tick);
         return;
       }
+
+      fieldCameraShutterFlashState.dim = 0;
+      fieldCameraShutterFlashState.overlay = 0;
+      fieldCameraShutterFlashState.startedAt = 0;
       node.style.opacity = '0';
+      fieldCameraSensorRuntime.invalidate?.();
     };
 
     frame = requestAnimationFrame(tick);

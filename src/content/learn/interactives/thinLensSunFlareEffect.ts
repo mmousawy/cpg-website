@@ -16,45 +16,45 @@ export const thinLensProceduralLensFlareState = {
   flareStrength: 0,
   flareSunOcclusion: 1,
   flareApertureGain: 0.5,
+  focalLength: 16,
   screenRes: new Vector2(1, 1),
 };
 
-/**
- * Overlay gain after the wide Shadertoy lobe is rolled off. The raw shader is
- * authored on black; adding the full f0 pedestal clips a daylight sky.
- */
-const LENS_FLARE_EXPOSURE = 0.70;
+/** Display gain on top of the ACES meadow. Tuned so corona and RGB ghosts stay readable. */
+const LENS_FLARE_EXPOSURE = 0.38;
+/** Wide-angle reference: corona size at 16 mm matches the original viewfinder UV. */
+const FLARE_ZOOM_REF_MM = 16;
 
 /**
- * Port of musk / icecool 4sX3Rs. `iChannel0` noise is replaced with value
- * noise that uses a non-sine hash so long-running `time` cannot band.
+ * Direct port of musk / icecool 4sX3Rs. `iChannel0` noise is replaced with
+ * value noise so both `noise(float)` and `noise(vec2)` exist in this pass.
  *
- * UV stays in viewfinder space, so ghosts and corona keep the same frame size
- * at every focal length. Extra veiling glare follows look angle, not zoom.
+ * Ghosts stay in viewfinder space. The sun corona is evaluated in zoom-scaled
+ * UV so it grows with the projected sky disk.
  */
 const SHADERTOY_LENS_FLARE_FRAGMENT = /* glsl */ `
 uniform vec2 uLensNdc;
 uniform float uVisibility;
 uniform float uExposure;
+uniform float uFocalLength;
+
+float tlFlareHash(float n) {
+  return fract(sin(n) * 43758.5453123);
+}
 
 float tlFlareHash(vec2 p) {
-  p = mod(p, vec2(256.0));
-  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
 }
 
 float noise(float t) {
-  t = mod(t, 256.0);
   float i = floor(t);
   float f = fract(t);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(tlFlareHash(vec2(i, 0.0)), tlFlareHash(vec2(i + 1.0, 0.0)), f);
+  return mix(tlFlareHash(i), tlFlareHash(i + 1.0), f);
 }
 
 float noise(vec2 t) {
-  // Slow drift only: the old 1:1 time offset boiled the corona.
-  vec2 p = t + vec2(mod(time * 0.11, 64.0));
+  vec2 p = t + vec2(time);
   vec2 i = floor(p);
   vec2 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
@@ -65,19 +65,19 @@ float noise(vec2 t) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-vec3 lensflare(vec2 uv, vec2 pos, out float corona) {
-  vec2 main = uv - pos;
+vec3 lensflare(vec2 uv, vec2 pos, float zoomScale) {
   vec2 uvd = uv * (length(uv));
 
+  // Sun-local UV: divide the offset by zoom so the corona tracks the disk.
+  vec2 sunUv = pos + (uv - pos) / max(zoomScale, 1.0);
+  vec2 main = sunUv - pos;
   float ang = atan(main.y, main.x);
   float dist = length(main);
-  dist = pow(max(dist, 1e-5), 0.1);
-  // Broader, slower corona: fewer angular lobes, weaker noise warp.
-  float n = noise(vec2((ang - time / 38.0) * 6.5, dist * 10.0));
+  dist = pow(dist, 0.1);
+  float n = noise(vec2((ang - time / 9.0) * 16.0, dist * 32.0));
 
-  float f0 = 1.0 / (length(uv - pos) * 16.0 + 1.0);
-  f0 = f0 + f0 * (sin((ang + time / 72.0 + noise(abs(ang) + n / 2.0) * 0.65) * 8.0) * 0.055 + dist * 0.08 + 0.8);
-  corona = f0;
+  float f0 = 1.0 / (length(sunUv - pos) * 16.0 + 1.0);
+  f0 = f0 + f0 * (sin((ang + time / 18.0 + noise(abs(ang) + n / 2.0) * 2.0) * 12.0) * 0.1 + dist * 0.1 + 0.8);
 
   float f2 = max(1.0 / (1.0 + 32.0 * pow(length(uvd + 0.8 * pos), 2.0)), 0.0) * 0.25;
   float f22 = max(1.0 / (1.0 + 32.0 * pow(length(uvd + 0.85 * pos), 2.0)), 0.0) * 0.23;
@@ -102,10 +102,11 @@ vec3 lensflare(vec2 uv, vec2 pos, out float corona) {
   float f63 = max(0.01 - pow(length(uvx - 0.35 * pos), 1.6), 0.0) * 5.0;
 
   vec3 c = vec3(0.0);
-  // f2 is a wide on-axis lobe; keep the RGB split but stop it flooding sky.
-  c.r += f2 * 0.42 + f4 + f5 + f6;
-  c.g += f22 * 0.42 + f42 + f52 + f62;
-  c.b += f23 * 0.42 + f43 + f53 + f63;
+  c.r += f2 + f4 + f5 + f6;
+  c.g += f22 + f42 + f52 + f62;
+  c.b += f23 + f43 + f53 + f63;
+  c += vec3(f0);
+
   return c;
 }
 
@@ -126,32 +127,12 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   vec2 pos = uLensNdc * 0.5;
   pos.x *= aspect;
 
-  float corona = 0.0;
-  vec3 ghosts = lensflare(flareUv, pos, corona);
-  float radialCore = length(flareUv - pos);
-  float pedestal = 1.0 / (radialCore * 16.0 + 1.0);
-  float spikes = max(corona - pedestal * 1.78, 0.0);
-  float core = pow(1.0 / (radialCore * 42.0 + 1.0), 1.35);
-  // Soft circular bloom with no hard rim. Size stays locked to the frame.
-  float halo = 1.0 / (1.0 + radialCore * radialCore * 16.0);
-  halo *= halo;
+  float zoomScale = max(uFocalLength, 16.0) / 16.0;
+  vec3 color = vec3(1.4, 1.2, 1.0) * lensflare(flareUv, pos, zoomScale);
+  color = cc(color, 0.5, 0.1);
+  color *= uExposure * uVisibility;
 
-  // Daylight composite: tight core, wide halo, Shadertoy spikes/ghosts.
-  vec3 flare = ghosts * 2.15 + vec3(core * 0.86 + halo * 0.18 + spikes * 1.45);
-  flare = vec3(1.4, 1.2, 1.0) * flare;
-  flare = cc(flare, 0.5, 0.1);
-  flare *= uExposure * uVisibility;
-  vec3 lit = inputColor.rgb + flare * (vec3(1.0) - 0.22 * inputColor.rgb);
-
-  // Mild veiling from look angle / sun proximity. Zoom does not raise this.
-  float towardSun = 1.0 / (radialCore * 1.8 + 1.0);
-  float glare = uVisibility * towardSun;
-  vec3 warmWhite = vec3(1.0, 0.982, 0.945);
-  lit += warmWhite * glare * 0.08;
-  lit *= 1.0 + glare * 0.10;
-  lit = min(lit, vec3(1.0));
-
-  outputColor = vec4(lit, inputColor.a);
+  outputColor = vec4(inputColor.rgb + color, inputColor.a);
 }
 `;
 
@@ -163,6 +144,7 @@ export class ThinLensShadertoyLensFlareEffect extends Effect {
         ['uLensNdc', new Uniform(new Vector2(0, 0))],
         ['uVisibility', new Uniform(0)],
         ['uExposure', new Uniform(LENS_FLARE_EXPOSURE)],
+        ['uFocalLength', new Uniform(FLARE_ZOOM_REF_MM)],
       ]),
     });
   }
@@ -185,8 +167,10 @@ export class ThinLensShadertoyLensFlareEffect extends Effect {
       );
     }
 
-    const exposure = this.uniforms.get('uExposure');
-    if (exposure) exposure.value = LENS_FLARE_EXPOSURE;
+    const focalLength = this.uniforms.get('uFocalLength');
+    if (focalLength) {
+      focalLength.value = Math.max(flare.focalLength, FLARE_ZOOM_REF_MM);
+    }
   }
 }
 

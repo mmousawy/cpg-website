@@ -158,7 +158,7 @@ export type UseFieldCameraLocomotionArgs = {
   focalLength: number;
   walkColliders: readonly FieldCameraCollider[];
   onCameraPivotMove: (barrelFrontX: number, lateralZ: number) => void;
-  onCameraAimChange: (yaw: number, pitch: number) => void;
+  onCameraAimChange: (yaw: number, pitch: number, roll?: number) => void;
   onCameraHoverChange: (hoverY: number) => void;
   onFocalLengthNudge: (deltaMm: number) => void;
   apertureIndex: number;

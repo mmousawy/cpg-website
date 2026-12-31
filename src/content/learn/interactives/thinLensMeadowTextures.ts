@@ -1,7 +1,7 @@
 /**
- * Runtime-generated tiling color maps for meadow ground and grass blades.
- * Vertex colors stay on the coarse terrain mesh; these textures fill in
- * meter-scale hue that those vertices cannot resolve.
+ * Runtime-generated tiling maps for meadow ground, grass blades, and rolling
+ * cloud shadows. Vertex colors stay on the coarse terrain mesh; color textures
+ * fill in meter-scale hue that those vertices cannot resolve.
  */
 
 import {
@@ -14,6 +14,7 @@ import {
 } from 'three';
 
 export const MEADOW_COLOR_MAP_SIZE = 256;
+export const CLOUD_SHADOW_MAP_SIZE = 512;
 
 type Rgb = readonly [number, number, number];
 
@@ -95,10 +96,10 @@ const GROUND_LUSH: Rgb = [0x32 / 255, 0x64 / 255, 0x46 / 255];
 const GROUND_SOIL: Rgb = [0x56 / 255, 0x48 / 255, 0x32 / 255];
 const GROUND_LOW: Rgb = [0x3c / 255, 0x48 / 255, 0x36 / 255];
 
-const GRASS_STRAW: Rgb = [0.48, 0.44, 0.28];
-const GRASS_OLIVE: Rgb = [0.32, 0.41, 0.29];
-const GRASS_LUSH: Rgb = [0.22, 0.40, 0.27];
-const GRASS_HOLLOW: Rgb = [0.20, 0.33, 0.25];
+const GRASS_STRAW: Rgb = [0.42, 0.40, 0.30];
+const GRASS_OLIVE: Rgb = [0.32, 0.38, 0.29];
+const GRASS_LUSH: Rgb = [0.28, 0.39, 0.29];
+const GRASS_HOLLOW: Rgb = [0.26, 0.34, 0.27];
 
 /** Display-sRGB meadow albedo. Sample with RepeatWrapping in world XZ. */
 export function bakeMeadowGroundAlbedoRgba(size = MEADOW_COLOR_MAP_SIZE): Uint8Array {
@@ -137,16 +138,16 @@ export function bakeGrassAlbedoRgba(size = MEADOW_COLOR_MAP_SIZE): Uint8Array {
     for (let i = 0; i < size; i += 1) {
       const u = i / size;
       const v = j / size;
-      const variety = contrast(tilingFbm(u, v, 6, 1.7, 4), 1.9);
-      const moist = contrast(tilingFbm(u + 0.29, v - 0.41, 8, 6.6, 3), 1.75);
-      const grain = contrast(tilingFbm(u - 0.18, v + 0.37, 18, 11.4, 3), 1.65);
+      const variety = contrast(tilingFbm(u, v, 6, 1.7, 4), 1.45);
+      const moist = contrast(tilingFbm(u + 0.29, v - 0.41, 8, 6.6, 3), 1.4);
+      const grain = contrast(tilingFbm(u - 0.18, v + 0.37, 18, 11.4, 3), 1.35);
       let col = variety < 0.5
         ? lerpRgb(GRASS_STRAW, GRASS_OLIVE, variety * 2)
         : lerpRgb(GRASS_OLIVE, GRASS_LUSH, (variety - 0.5) * 2);
-      col = lerpRgb(col, GRASS_HOLLOW, moist * 0.28);
+      col = lerpRgb(col, GRASS_HOLLOW, moist * 0.18);
       const luma = col[0] * 0.299 + col[1] * 0.587 + col[2] * 0.114;
-      col = lerpRgb([luma, luma, luma], col, 0.9);
-      const lift = (grain - 0.5) * 0.09;
+      col = lerpRgb([luma, luma, luma], col, 0.74);
+      const lift = (grain - 0.5) * 0.05;
       col = [
         clamp01(col[0] + lift * 0.85),
         clamp01(col[1] + lift),
@@ -156,6 +157,70 @@ export function bakeGrassAlbedoRgba(size = MEADOW_COLOR_MAP_SIZE): Uint8Array {
     }
   }
   return data;
+}
+
+/**
+ * Tiling grayscale cloud coverage. White is overcast, black is open sky.
+ * Domain-warped fBm keeps banks large and connected instead of speckled.
+ */
+export function bakeCloudShadowRgba(size = CLOUD_SHADOW_MAP_SIZE): Uint8Array {
+  const data = new Uint8Array(size * size * 4);
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) {
+      const u = i / size;
+      const v = j / size;
+      const warpX = tilingFbm(u, v, 3, 1.3, 4) - 0.5;
+      const warpZ = tilingFbm(u + 0.37, v - 0.19, 3, 4.8, 4) - 0.5;
+      const uu = u + warpX * 0.2;
+      const vv = v + warpZ * 0.2;
+      const broad = tilingFbm(uu, vv, 3, 2.4, 4);
+      const mid = tilingFbm(uu + 0.11, vv - 0.07, 5, 7.1, 3);
+      let cover = contrast(broad * 0.76 + mid * 0.24, 1.35);
+      cover = smoothstep(0.22, 0.82, cover);
+      const g = Math.round(clamp01(cover) * 255);
+      const idx = (j * size + i) * 4;
+      data[idx] = g;
+      data[idx + 1] = g;
+      data[idx + 2] = g;
+      data[idx + 3] = 255;
+    }
+  }
+  blurCloudCoverage(data, size, 7);
+  return data;
+}
+
+/** Separable wrap blur so the projected banks keep a wide, soft penumbra. */
+function blurCloudCoverage(data: Uint8Array, size: number, radius: number) {
+  const tmp = new Uint8Array(data.length);
+  const span = radius * 2 + 1;
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k += 1) {
+        sum += data[(j * size + wrapIndex(i + k, size)) * 4]!;
+      }
+      const g = Math.round(sum / span);
+      const idx = (j * size + i) * 4;
+      tmp[idx] = g;
+      tmp[idx + 1] = g;
+      tmp[idx + 2] = g;
+      tmp[idx + 3] = 255;
+    }
+  }
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k += 1) {
+        sum += tmp[(wrapIndex(j + k, size) * size + i) * 4]!;
+      }
+      const g = Math.round(sum / span);
+      const idx = (j * size + i) * 4;
+      data[idx] = g;
+      data[idx + 1] = g;
+      data[idx + 2] = g;
+      data[idx + 3] = 255;
+    }
+  }
 }
 
 function colorTextureFromRgba(data: Uint8Array, size: number): DataTexture {
@@ -173,6 +238,7 @@ function colorTextureFromRgba(data: Uint8Array, size: number): DataTexture {
 
 let groundAlbedo: DataTexture | null = null;
 let grassAlbedo: DataTexture | null = null;
+let cloudShadowMap: DataTexture | null = null;
 
 export function getMeadowGroundAlbedoTexture(): DataTexture {
   if (!groundAlbedo) {
@@ -188,8 +254,16 @@ export function getGrassAlbedoTexture(): DataTexture {
   return grassAlbedo;
 }
 
-/** Build both maps before the first meadow frame. */
+export function getCloudShadowTexture(): DataTexture {
+  if (!cloudShadowMap) {
+    cloudShadowMap = colorTextureFromRgba(bakeCloudShadowRgba(), CLOUD_SHADOW_MAP_SIZE);
+  }
+  return cloudShadowMap;
+}
+
+/** Build meadow color maps and the rolling cloud shadow tile before the first frame. */
 export function warmMeadowColorTextures(): void {
   getMeadowGroundAlbedoTexture();
   getGrassAlbedoTexture();
+  getCloudShadowTexture();
 }

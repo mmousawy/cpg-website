@@ -2,14 +2,12 @@ import { PerspectiveCamera } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  GRASS_CLIPMAP_INNER_SHARE,
-  GRASS_CLIPMAP_MID_SHARE,
-  GRASS_RADIUS_BENCH_M,
+  GRASS_FADE_START,
+  GRASS_FADE_WIDE_M,
   GRASS_RADIUS_MAX_M,
-  GRASS_RADIUS_MID_M,
-  GRASS_RADIUS_WIDE_M,
-  grassClipmapWrapHalfScene,
+  GRASS_SCREEN_MARGIN,
   grassViewRadiusScene,
+  grassWrapHalfScene,
   grassWorldInScreen,
 } from './thinLensGrassPlacement';
 import { FOCAL_LENGTH_LIMITS, GROUND_Y, WORLD_UNITS_PER_METER } from './thinLensSceneShared';
@@ -30,32 +28,25 @@ function liveCamera(pitch = -0.18) {
 
 describe('grass view radius', () => {
   it('tracks the live crop and grows with focal length up to the cap', () => {
-    const wide = grassViewRadiusScene(FOCAL_LENGTH_LIMITS.min, false);
-    const zoomed = grassViewRadiusScene(48, false);
-    const capped = grassViewRadiusScene(FOCAL_LENGTH_LIMITS.max, false);
-    /** At 16 mm the radius equals the inner wrap — nothing renders past it. */
-    expect(wide).toBeCloseTo(GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER, 5);
+    const wide = grassViewRadiusScene(FOCAL_LENGTH_LIMITS.min);
+    const zoomed = grassViewRadiusScene(48);
+    const capped = grassViewRadiusScene(FOCAL_LENGTH_LIMITS.max);
+    expect(wide).toBeCloseTo(GRASS_FADE_WIDE_M * WORLD_UNITS_PER_METER, 5);
+    expect(wide).toBeLessThan(grassWrapHalfScene());
+    expect(wide).toBeLessThan(140 * WORLD_UNITS_PER_METER);
     expect(zoomed).toBeGreaterThan(wide);
     expect(capped).toBeCloseTo(GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER, 5);
-    expect(grassViewRadiusScene(16, true)).toBeCloseTo(
-      GRASS_RADIUS_BENCH_M * WORLD_UNITS_PER_METER,
-      5,
-    );
+    expect(GRASS_RADIUS_MAX_M).toBeLessThanOrEqual(170);
+    expect(GRASS_FADE_START).toBeGreaterThanOrEqual(0.5);
+    expect(GRASS_FADE_START).toBeLessThanOrEqual(0.62);
   });
 
-  it('keeps clipmap wraps fixed while zoom only lengthens fade radius', () => {
-    const inner = grassClipmapWrapHalfScene(0.1, false);
-    const mid = grassClipmapWrapHalfScene(GRASS_CLIPMAP_INNER_SHARE + 0.01, false);
-    const outer = grassClipmapWrapHalfScene(
-      GRASS_CLIPMAP_INNER_SHARE + GRASS_CLIPMAP_MID_SHARE + 0.01,
-      false,
-    );
-    expect(inner).toBeCloseTo(GRASS_RADIUS_WIDE_M * WORLD_UNITS_PER_METER, 5);
-    expect(mid).toBeCloseTo(GRASS_RADIUS_MID_M * WORLD_UNITS_PER_METER, 5);
-    expect(outer).toBeCloseTo(GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER, 5);
-    expect(grassClipmapWrapHalfScene(0.1, false)).toBe(inner);
-    expect(grassViewRadiusScene(80, false)).toBeGreaterThan(inner);
-    expect(grassClipmapWrapHalfScene(0.2, true)).toBeCloseTo(inner, 5);
+  it('keeps one wrap fixed while zoom only lengthens fade radius', () => {
+    const wrap = grassWrapHalfScene();
+    expect(wrap).toBeCloseTo(GRASS_RADIUS_MAX_M * WORLD_UNITS_PER_METER, 5);
+    expect(grassWrapHalfScene()).toBe(wrap);
+    expect(grassViewRadiusScene(80)).toBeGreaterThan(grassViewRadiusScene(16));
+    expect(grassViewRadiusScene(80)).toBeLessThanOrEqual(wrap);
   });
 });
 
@@ -64,5 +55,7 @@ describe('grass screen cull', () => {
     const camera = liveCamera();
     expect(grassWorldInScreen(camera, -40, GROUND_Y, 0)).toBe(true);
     expect(grassWorldInScreen(camera, 80, GROUND_Y, 0)).toBe(false);
+    expect(GRASS_SCREEN_MARGIN).toBeGreaterThanOrEqual(1.05);
+    expect(GRASS_SCREEN_MARGIN).toBeLessThanOrEqual(1.08);
   });
 });

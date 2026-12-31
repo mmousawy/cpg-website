@@ -39,6 +39,8 @@ export type GrassFieldTextures = {
 let grassFieldTextures: GrassFieldTextures | null = null;
 let grassFieldTexturesPromise: Promise<GrassFieldTextures> | null = null;
 
+export type GrassFieldLoadProgress = (fraction: number) => void;
+
 function configureVarietyMap(texture: Texture) {
   texture.colorSpace = NoColorSpace;
   texture.wrapS = ClampToEdgeWrapping;
@@ -95,12 +97,53 @@ function loadTexture(url: string): Promise<Texture> {
   });
 }
 
+async function fetchArrayBufferWithProgress(
+  url: string,
+  onFraction?: (fraction: number) => void,
+): Promise<ArrayBuffer> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to load ${url}`);
+  }
+  const total = Number(response.headers.get('content-length') ?? 0);
+  if (!response.body || total <= 0) {
+    const buffer = await response.arrayBuffer();
+    onFraction?.(1);
+    return buffer;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (; ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    chunks.push(value);
+    received += value.byteLength;
+    onFraction?.(Math.min(1, received / total));
+  }
+
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  onFraction?.(1);
+  return bytes.buffer;
+}
+
+/** Cached maps, or null until {@link loadGrassFieldTextures} resolves. */
+export function getCachedGrassFieldTextures(): GrassFieldTextures | null {
+  return grassFieldTextures;
+}
+
 /**
  * Load the prebaked meadow maps. Cached so sensor and bench share one set.
- * `onProgress` reports 0–1 as the maps arrive (used by the loading overlay).
  */
 export function loadGrassFieldTextures(
-  onProgress?: (fraction: number) => void,
+  onProgress?: GrassFieldLoadProgress,
 ): Promise<GrassFieldTextures> {
   if (grassFieldTextures) {
     onProgress?.(1);
@@ -108,23 +151,17 @@ export function loadGrassFieldTextures(
   }
   if (grassFieldTexturesPromise) return grassFieldTexturesPromise;
 
-  let heightDone = 0;
+  let heightFraction = 0;
   let varietyDone = 0;
   let noiseDone = 0;
   const report = () => {
-    onProgress?.((heightDone + varietyDone + noiseDone) / 3);
+    onProgress?.(heightFraction * 0.8 + varietyDone * 0.1 + noiseDone * 0.1);
   };
 
   grassFieldTexturesPromise = Promise.all([
-    fetch(GRASS_HEIGHT_MAP_URL).then((response) => {
-      if (!response.ok) {
-        throw new Error(`Failed to load ${GRASS_HEIGHT_MAP_URL}`);
-      }
-      return response.arrayBuffer();
-    }).then((buffer) => {
-      heightDone = 1;
+    fetchArrayBufferWithProgress(GRASS_HEIGHT_MAP_URL, (fraction) => {
+      heightFraction = fraction;
       report();
-      return buffer;
     }),
     loadTexture(GRASS_VARIETY_MAP_URL).then((texture) => {
       varietyDone = 1;

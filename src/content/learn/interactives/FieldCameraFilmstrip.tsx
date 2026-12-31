@@ -14,20 +14,17 @@ import {
   downloadFieldCameraPhoto,
   type FieldCameraPhoto,
 } from './fieldCameraCapture';
+import {
+  FIELD_CAMERA_PSWP_ACTION_CLASS,
+  FIELD_CAMERA_PSWP_DOWNLOAD_ALL_HTML,
+  FIELD_CAMERA_PSWP_DOWNLOAD_HTML,
+} from './fieldCameraPhotoSwipeButtons';
 
 function keepLightboxKeysOffThePage(lightbox: PhotoSwipeLightboxInstance) {
   lightbox.on('keydown', (event) => {
     event.originalEvent.stopPropagation();
   });
 }
-
-const DOWNLOAD_ICON = {
-  isCustomSVG: true as const,
-  inner:
-    '<path d="M20.5 14.3v2.9c0 .6-.5 1.1-1.1 1.1H4.6c-.6 0-1.1-.5-1.1-1.1v-2.9H2v4.6C2 21 3 22 4.6 22h14.8c1.6 0 2.6-1 2.6-2.6v-4.6h-1.5zm-7.1 1.3 5.4-5.4-1.1-1.1-3.6 3.6V2h-1.5v10.7L8.9 9.1 7.8 10.2l5.6 5.4z"/>',
-  outlineID: 'pswp__icn-download',
-  size: 32,
-};
 
 export default function FieldCameraFilmstrip({
   photos,
@@ -100,12 +97,13 @@ export default function FieldCameraFilmstrip({
 
         pswp.ui?.registerElement({
           name: 'field-camera-download',
+          className: FIELD_CAMERA_PSWP_ACTION_CLASS,
           order: 8,
           isButton: true,
           tagName: 'button',
           title: 'Download',
           ariaLabel: 'Download',
-          html: DOWNLOAD_ICON,
+          html: FIELD_CAMERA_PSWP_DOWNLOAD_HTML,
           onClick: () => {
             const photo = photosRef.current[pswp.currIndex];
             if (photo) downloadFieldCameraPhoto(photo);
@@ -114,12 +112,13 @@ export default function FieldCameraFilmstrip({
 
         pswp.ui?.registerElement({
           name: 'field-camera-download-all',
+          className: FIELD_CAMERA_PSWP_ACTION_CLASS,
           order: 9,
           isButton: true,
           tagName: 'button',
           title: 'Download all',
           ariaLabel: 'Download all',
-          html: 'All',
+          html: FIELD_CAMERA_PSWP_DOWNLOAD_ALL_HTML,
           onClick: () => {
             void downloadAllFieldCameraPhotos(photosRef.current);
           },

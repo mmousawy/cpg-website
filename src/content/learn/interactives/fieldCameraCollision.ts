@@ -6,8 +6,11 @@ import {
 } from './thinLensSceneShared';
 import {
   buildRandomForestPoses,
+  FIELD_FOREST_SCATTER_COUNT,
+  FIELD_FOREST_SCATTER_SEED,
   modelFootprintHalfExtents,
   modelUrlForTreeId,
+  type ForestTreePose,
 } from './thinLensTreeModels';
 
 /** Oriented ellipse in XZ (matches each GLB’s Y rotation). */
@@ -76,10 +79,11 @@ function pushOutOfCollider(
  */
 export function buildFieldCameraColliders(
   interactiveTrees: readonly ThinLensTreeView[],
+  forestPoses?: readonly ForestTreePose[],
 ): FieldCameraCollider[] {
-  const forest = buildRandomForestPoses({
-    seed: 0x7e3a91c2,
-    count: 64,
+  const forest = forestPoses ?? buildRandomForestPoses({
+    seed: FIELD_FOREST_SCATTER_SEED,
+    count: FIELD_FOREST_SCATTER_COUNT,
     groundY: GROUND_Y,
     keepOut: interactiveTrees.map((t) => ({
       worldX: t.worldX,
