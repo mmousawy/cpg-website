@@ -879,7 +879,8 @@ export default function ThinLensSensorCanvas(props: ThinLensSensorCanvasProps) {
       fieldCameraSensorRuntime.applyCaptureDpr = null;
     };
   }, []);
-  const canvasDpr = captureDprOverride ?? [1, 1.25];
+  const canvasDpr: number | [number, number] =
+    captureDprOverride ?? [1, 1.25];
 
   return (
     <Canvas

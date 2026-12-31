@@ -41,7 +41,7 @@ const SUN_OCCLUSION_SKY_MARGIN = 80;
 /** Above this Y the heightfield cannot meet an upward ray. */
 const TERRAIN_CLEARANCE_Y = GROUND_Y + 1100;
 const OCCLUDER_MESH_REFRESH_INTERVAL_S = 2.5;
-/** Matches the sky disk `smoothstep(0.99948 - diskW, 0.99948, mu)`. */
+/** Matches the sky disk radius `acos(0.99948)` (~0.03225 rad). */
 const SUN_DISK_MU = 0.99948;
 const SUN_DISK_ANG = Math.acos(SUN_DISK_MU);
 /** Center plus a ring: partial tree cover keeps a weaker flare. */

@@ -1490,7 +1490,7 @@ float tlNoise(vec2 p) {
       shader.uniforms.uCloudMap = getCloudShadowMapUniform();
     };
     mat.customProgramCacheKey = () =>
-      'thinLensMeadowGround-gen-v7-soft-slow-clouds';
+      'thinLensMeadowGround-gen-v10-bit-more-blur';
     mat.needsUpdate = true;
     return mat;
   }, []);
@@ -2440,11 +2440,13 @@ function skyDomeFragmentShader(bench: boolean): string {
 
         float mu = max(dot(d, sun), 0.0);
         vec3 sunWarm = mix(vec3(1.0, 0.78, 0.48), vec3(1.0, 0.98, 0.94), day);
-        // Slightly wider AA so the disk does not leave a hard SMAA ring.
-        float diskW = max(fwidth(mu) * 14.0, 0.00032);
-        float disk = smoothstep(0.99948 - diskW, 0.99948, mu);
-        // Angular aureole + long skirt: scales with zoom and is hidden by trees.
         float sunAng = acos(clamp(mu, 0.0, 1.0));
+        // Angular disk with isotropic pixel AA. fwidth(mu) is screen-axis
+        // aligned, so a wide 16 mm fade turns the disk into a rounded square.
+        float pixelAng = max(length(dFdx(d)), length(dFdy(d)));
+        float diskAa = max(pixelAng * 1.35, 0.0007);
+        float disk = 1.0 - smoothstep(0.03225 - diskAa, 0.03225 + diskAa, sunAng);
+        // Angular aureole + long skirt: scales with zoom and is hidden by trees.
         float aureole = exp(-sunAng * sunAng / (2.0 * 0.072 * 0.072));
         float skirt = exp(-sunAng * 3.8);
         float halo = aureole * 0.36 + skirt * 0.12;

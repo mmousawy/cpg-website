@@ -201,29 +201,29 @@ vec2 thinLensCloudDriftUv(vec2 worldXZ, float time) {
   return worldXZ * 0.00105 + seed + vec2(time * 0.0038, time * 0.0022);
 }
 
-float thinLensCloudMapBlur(vec2 uv) {
-  float r = 0.022;
-  float s = texture2D(uCloudMap, uv).r * 0.28;
+float thinLensCloudMapSoft(vec2 uv) {
+  float r = 0.014;
+  float s = texture2D(uCloudMap, uv).r * 0.36;
   s += texture2D(uCloudMap, uv + vec2( r,  0.0)).r * 0.12;
   s += texture2D(uCloudMap, uv + vec2(-r,  0.0)).r * 0.12;
   s += texture2D(uCloudMap, uv + vec2( 0.0,  r)).r * 0.12;
   s += texture2D(uCloudMap, uv + vec2( 0.0, -r)).r * 0.12;
-  s += texture2D(uCloudMap, uv + vec2( r,  r) * 0.72).r * 0.06;
-  s += texture2D(uCloudMap, uv + vec2(-r,  r) * 0.72).r * 0.06;
-  s += texture2D(uCloudMap, uv + vec2( r, -r) * 0.72).r * 0.06;
-  s += texture2D(uCloudMap, uv + vec2(-r, -r) * 0.72).r * 0.06;
+  s += texture2D(uCloudMap, uv + vec2( r,  r) * 0.7).r * 0.04;
+  s += texture2D(uCloudMap, uv + vec2(-r,  r) * 0.7).r * 0.04;
+  s += texture2D(uCloudMap, uv + vec2( r, -r) * 0.7).r * 0.04;
+  s += texture2D(uCloudMap, uv + vec2(-r, -r) * 0.7).r * 0.04;
   return s;
 }
 
 /** Scrolling 2D coverage: large banks plus a slower inner breakup. */
 float thinLensCloudCoverWorld(vec2 worldXZ, float time) {
   vec2 uv = thinLensCloudDriftUv(worldXZ, time);
-  float banks = thinLensCloudMapBlur(uv);
-  float inner = thinLensCloudMapBlur(
+  float banks = thinLensCloudMapSoft(uv);
+  float inner = thinLensCloudMapSoft(
     uv * 1.85 + vec2(time * 0.0016, -time * 0.0011) + 0.31
   );
-  float cover = banks * 0.78 + inner * 0.22;
-  return smoothstep(0.16, 0.78, cover);
+  float cover = banks * 0.8 + inner * 0.2;
+  return smoothstep(0.24, 0.68, cover);
 }
 
 /**
@@ -316,7 +316,7 @@ vec4 thinLensCloudSkyMarch(vec3 cameraPos, vec3 dir, vec3 sun, float time) {
 
 float thinLensCloudShadow(vec2 worldXZ, float time) {
   float dens = thinLensCloudCoverWorld(worldXZ, time);
-  return mix(1.0, 0.60, dens);
+  return mix(1.0, 0.54, dens);
 }
 `;
 
@@ -476,7 +476,7 @@ varying vec3 vCloudWorldPos;`,
       .replace('#include <lights_fragment_begin>', lightsBegin);
   };
 
-  mat.customProgramCacheKey = () => 'thinLensCloudShadows-v42-soft-slow-clouds';
+  mat.customProgramCacheKey = () => 'thinLensCloudShadows-v45-bit-more-blur';
 }
 
 export function cloudShadowMultiplyGlsl(

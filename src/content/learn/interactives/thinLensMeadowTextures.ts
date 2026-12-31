@@ -173,10 +173,10 @@ export function bakeCloudShadowRgba(size = CLOUD_SHADOW_MAP_SIZE): Uint8Array {
       const warpZ = tilingFbm(u + 0.37, v - 0.19, 3, 4.8, 4) - 0.5;
       const uu = u + warpX * 0.2;
       const vv = v + warpZ * 0.2;
-      const broad = tilingFbm(uu, vv, 3, 2.4, 4);
-      const mid = tilingFbm(uu + 0.11, vv - 0.07, 5, 7.1, 3);
-      let cover = contrast(broad * 0.76 + mid * 0.24, 1.35);
-      cover = smoothstep(0.22, 0.82, cover);
+      const broad = tilingFbm(uu, vv, 3, 2.4, 5);
+      const mid = tilingFbm(uu + 0.11, vv - 0.07, 6, 7.1, 3);
+      let cover = contrast(broad * 0.72 + mid * 0.28, 1.7);
+      cover = smoothstep(0.28, 0.74, cover);
       const g = Math.round(clamp01(cover) * 255);
       const idx = (j * size + i) * 4;
       data[idx] = g;
@@ -185,7 +185,7 @@ export function bakeCloudShadowRgba(size = CLOUD_SHADOW_MAP_SIZE): Uint8Array {
       data[idx + 3] = 255;
     }
   }
-  blurCloudCoverage(data, size, 7);
+  blurCloudCoverage(data, size, 5);
   return data;
 }
 

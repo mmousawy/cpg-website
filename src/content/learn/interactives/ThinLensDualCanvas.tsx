@@ -158,13 +158,13 @@ export type ThinLensDualCanvasProps = {
   walkColliders: readonly FieldCameraCollider[];
 };
 
-type DragKind = 'pan' | 'cameraPosition' | 'orbit' | 'aimClick' | string;
+type DragKind = 'pan' | 'orbit' | 'aimClick' | string;
 
 function isBenchPropDragKind(kind: DragKind): boolean {
   return kind !== 'pan'
-    && kind !== 'cameraPosition'
     && kind !== 'orbit'
-    && kind !== 'aimClick';
+    && kind !== 'aimClick'
+    && kind !== 'camera';
 }
 
 type ActiveDrag = {
@@ -719,8 +719,6 @@ function BenchScene({
   const cameraViewRef = useRef(cameraView);
   const onFocusMetersChangeRef = useRef(onFocusMetersChange);
   const onCameraPivotMoveRef = useRef(onCameraPivotMove);
-  const setPanRef = useRef(setPan);
-
   useEffect(() => {
     panRef.current = { x: panX, z: panZ };
   }, [panX, panZ]);
@@ -762,10 +760,6 @@ function BenchScene({
     onCameraPivotMoveRef.current = onCameraPivotMove;
   }, [onCameraPivotMove]);
 
-  useEffect(() => {
-    setPanRef.current = setPan;
-  }, [setPan]);
-
   const beginDrag = useCallback((
     kind: DragKind,
     event: { clientX: number; clientY: number; pointerId: number },
@@ -793,7 +787,7 @@ function BenchScene({
       ...extra,
     };
     setBenchDragging(true);
-    if (isBenchPropDragKind(kind)) {
+    if (kind === 'camera' || isBenchPropDragKind(kind)) {
       setDraggingProp(kind);
     } else {
       setDraggingProp(null);
@@ -831,7 +825,11 @@ function BenchScene({
   const onCameraPointerDown = useCallback((event: ThreeEvent<PointerEvent>) => {
     if (event.button !== 0) return;
     event.stopPropagation();
-    beginDrag('aimClick', event, groundPlane);
+    const view = cameraViewRef.current;
+    beginDrag('camera', event, groundPlane, {
+      grabPivotX: view.barrelFrontX,
+      grabCameraZ: view.lateralZ,
+    });
   }, [beginDrag]);
 
   const onBackgroundPointerDown = useCallback((event: ThreeEvent<PointerEvent>) => {
@@ -852,7 +850,6 @@ function BenchScene({
       const frozenCamera = freezeOrthoCamera(camera);
       el.setPointerCapture(event.pointerId);
       if (event.button === 1) {
-        const view = cameraViewRef.current;
         const hit = hitPlaneAtClient(
           event.clientX,
           event.clientY,
@@ -863,11 +860,9 @@ function BenchScene({
         if (!hit) return;
         setBenchDragging(true);
         dragRef.current = {
-          kind: 'cameraPosition',
+          kind: 'pan',
           pointerId: event.pointerId,
           grabHit: hit,
-          grabPivotX: view.barrelFrontX,
-          grabCameraZ: view.lateralZ,
           grabPanX: panRef.current.x,
           grabPanZ: panRef.current.z,
           lastClientX: event.clientX,
@@ -957,23 +952,7 @@ function BenchScene({
 
       if (drag.kind === 'aimClick') return;
 
-      if (drag.kind === 'pan') {
-        const hit = hitPlaneAtClient(
-          event.clientX,
-          event.clientY,
-          groundPlane,
-          drag.frozenCamera,
-          el,
-        );
-        if (!hit) return;
-        setPan(
-          drag.grabPanX - (hit.x - drag.grabHit.x),
-          drag.grabPanZ - (hit.z - drag.grabHit.z),
-        );
-        return;
-      }
-
-      if (drag.kind === 'cameraPosition') {
+      if (drag.kind === 'camera') {
         const hit = hitPlaneAtClient(
           event.clientX,
           event.clientY,
@@ -988,9 +967,21 @@ function BenchScene({
           (drag.grabPivotX ?? 0) + dx,
           (drag.grabCameraZ ?? 0) + dz,
         );
-        setPanRef.current(
-          drag.grabPanX + dx,
-          drag.grabPanZ + dz,
+        return;
+      }
+
+      if (drag.kind === 'pan') {
+        const hit = hitPlaneAtClient(
+          event.clientX,
+          event.clientY,
+          groundPlane,
+          drag.frozenCamera,
+          el,
+        );
+        if (!hit) return;
+        setPan(
+          drag.grabPanX - (hit.x - drag.grabHit.x),
+          drag.grabPanZ - (hit.z - drag.grabHit.z),
         );
         return;
       }
@@ -1030,6 +1021,7 @@ function BenchScene({
       if (
         drag.kind === 'pan'
         || drag.kind === 'aimClick'
+        || drag.kind === 'camera'
         || isBenchPropDragKind(drag.kind)
       ) {
         aimAndFocusAtClient(event.clientX, event.clientY);
@@ -1082,6 +1074,7 @@ function BenchScene({
     onForestMove,
     onTreeMove,
     scene,
+    setPan,
     setViewScale,
   ]);
 
