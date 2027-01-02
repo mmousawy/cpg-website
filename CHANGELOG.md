@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.51.0](https://github.com/mmousawy/cpg-website/compare/v1.50.1...v1.51.0) (2027-01-02)
+
+
+### ✨ Features
+
+* enhance field camera user experience with vertical sliders, viewfinder OSD, and loading optimizations ([02c76b5](https://github.com/mmousawy/cpg-website/commit/02c76b58b1d9102f700e625ef395bbb97f21f5a6))
+* enhance field camera visual quality with custom lens flare, improved depth of field, and foliage wind effects ([74072ac](https://github.com/mmousawy/cpg-website/commit/74072acd3428890906635d3f089e91ad9b6e7dde))
+* enhance learn interactive features, UI polish, and asset previews ([6075352](https://github.com/mmousawy/cpg-website/commit/607535241d7ba845ef58c69424c055d2502aa695))
+* enhance learn section overviews, sidebar navigation, and exposure triangle interactive ([6b142ed](https://github.com/mmousawy/cpg-website/commit/6b142ede5e9621f55cf6a3af967ad99d41a2649d))
+* enhance thin-lens ray playground into a field camera interactive ([f2552b8](https://github.com/mmousawy/cpg-website/commit/f2552b8656dca4ff24b429355f97b4d388b12fe9))
+
+
+### 🐛 Bug Fixes
+
+* enhance field camera zip archive export, viewfinder UI, and rendering realism ([7fe34e2](https://github.com/mmousawy/cpg-website/commit/7fe34e2ce1b817c47a095fe05e49e261ddc327c8))
+* refine thin-lens depth of field and bokeh shader calculations ([1bf49d0](https://github.com/mmousawy/cpg-website/commit/1bf49d0e64f61cb3c94963d997d5548749285367))
+
+
+### ⚡ Performance
+
+* optimize field camera 3D meadow rendering and post-processing stack ([4f04d25](https://github.com/mmousawy/cpg-website/commit/4f04d2514fe8ba6875dba18ec1476320e42a1bff))
+
+
+### ♻️ Refactoring
+
+* improve learn outline sidebar and navigation UI ([aefa16f](https://github.com/mmousawy/cpg-website/commit/aefa16f65cb6ff8ee7b67c72afe16c961a7a968b))
+* redesign learn hub layout, interactive cards, and catalog navigation ([6d47deb](https://github.com/mmousawy/cpg-website/commit/6d47deb87c9b7cbe6a92df2a2ae124950c1604a1))
+* refine field camera controls, cloud shadow shaders, and sky rendering ([51e8c7b](https://github.com/mmousawy/cpg-website/commit/51e8c7bd8e0d8d852e102853d54b4f21231fd3d9))
+
+
+### 🔧 Maintenance
+
+* copy patches directory in Dockerfile for dependency resolution ([0c80236](https://github.com/mmousawy/cpg-website/commit/0c80236f2120a1453062f0ad7dccdad91de02104))
+* enhance interactive learning components with new features and optimizations ([e7018cf](https://github.com/mmousawy/cpg-website/commit/e7018cf7218579b5a843f50d939eb2e07ea64b6f))
+* update dependencies and migrate supabase cli flags ([c2af509](https://github.com/mmousawy/cpg-website/commit/c2af509dc73f1b09966a5270cf451fbd5a88398d))
+
 ## [1.50.1](https://github.com/mmousawy/cpg-website/compare/v1.50.0...v1.50.1) (2026-11-29)
 
 
