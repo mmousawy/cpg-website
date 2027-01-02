@@ -140,18 +140,18 @@ export function exposureHintFromPixels(sample: ExposurePixelSample, baseline: Ex
   const shadowGain = sample.shadowClip - baseline.shadowClip;
 
   if (sample.highlightClip >= 0.22 || sample.average >= 0.72) {
-    return 'Clipped to white — blown highlights';
+    return 'Highlights clipped to white';
   }
   if (sample.shadowClip >= 0.48 || sample.average <= 0.07) {
-    return 'Clipped to black — lost shadow detail';
+    return 'Shadows clipped to black';
   }
   if (delta > 0.04 && highlightGain > 0.05) {
-    return 'Brighter than a neutral baseline — highlights clipping';
+    return 'Too bright. Highlights clipping';
   }
   if (delta < -0.04 && shadowGain > 0.06) {
-    return 'Darker than a neutral baseline — shadows clipping';
+    return 'Too dark. Shadows clipping';
   }
-  if (delta > 0.03) return 'Brighter than a neutral baseline';
-  if (delta < -0.03) return 'Darker than a neutral baseline';
+  if (delta > 0.03) return 'Brighter than neutral';
+  if (delta < -0.03) return 'Darker than neutral';
   return 'Near a neutral baseline';
 }

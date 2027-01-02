@@ -104,7 +104,7 @@ function sshExecToFile(remoteCommand, destPath) {
 async function main() {
   console.log('Generating database types…');
   await sshExecToFile(
-    `npx supabase gen types typescript --db-url ${quotedDbUrl} --schema public`,
+    `npx supabase gen types typescript --remote=${quotedDbUrl} --schema public`,
     TYPES_PATH,
   );
 
@@ -119,7 +119,7 @@ async function main() {
 
   console.log('Dumping schema baseline…');
   await sshExecToFile(
-    `npx supabase db dump --db-url ${quotedDbUrl}`,
+    `npx supabase db dump --remote=${quotedDbUrl}`,
     BASELINE_PATH,
   );
 

@@ -73,9 +73,13 @@ export type ConvexLensRays = {
   virtual: boolean;
 };
 
-/** Rays drawn across the arc that clears the iris. Lens-only rays are added around it. */
-const FAN_VISIBLE_RAYS = 32;
-const FAN_RAY_CAP = 96;
+/** Base count across the iris-clear arc. Extra rays fill the glass when stopped down. */
+const FAN_VISIBLE_RAYS = 11;
+const FAN_RAY_CAP = 22;
+/** Two-group fan: fewer rays far away, denser when the lens subtends a wider angle. */
+const TWO_GROUP_FAN_RAYS_MIN = 8;
+const TWO_GROUP_FAN_RAYS_MAX = 16;
+const TWO_GROUP_FAN_RAYS_REF_SPAN = 0.24;
 
 /** tan(φ) interval for rays from `centerY` that cross `x = centerX + distance` within ±halfHeight. */
 function tanIntervalAtPlane(
@@ -695,47 +699,515 @@ export function objectDistanceLabel(doUnits: number): string {
   return 'Far';
 }
 
+/** Reference FL for DOF scaling — longer than this thins the sharp plane. */
+const DOF_FOCAL_LENGTH_REF = 28;
+/** Maps image-plane focus error → sensor-preview blur stdDeviation. */
+const DEFOCUS_BLUR_GAIN = 0.85;
+
+function defocusApertureScale(fNumber: number): number {
+  return 5.6 / Math.max(fNumber, 1.2);
+}
+
+function defocusFocalLengthScale(focalLength: number): number {
+  return Math.max(focalLength, 1) / DOF_FOCAL_LENGTH_REF;
+}
+
 export function focusState(
   focusError: number | null,
   focalLength: number,
 ): 'at-focal' | 'in-focus' | 'in-front' | 'behind' | 'unknown' {
   if (focusError === null) return 'at-focal';
-  const tolerance = focalLength * 0.02;
+  /** Shrinks with FL so telephoto “in focus” matches the thinner slab. */
+  const tolerance = Math.max(0.1, 6 / Math.max(focalLength, 1));
   if (Math.abs(focusError) <= tolerance) return 'in-focus';
   return focusError > 0 ? 'behind' : 'in-front';
+}
+
+/**
+ * Sensor-preview blur (SVG feGaussianBlur stdDeviation) from how far the
+ * image plane sits from the sensor. Wider apertures (smaller f-number) and
+ * longer focal lengths enlarge the circle of confusion for the same focus
+ * error — a thinner focal plane at telephoto.
+ */
+export function sensorDefocusBlurStd(params: {
+  focusError: number | null;
+  fNumber: number;
+  focalLength: number;
+}): number {
+  const { focusError, fNumber, focalLength } = params;
+  const apertureScale = defocusApertureScale(fNumber);
+  const flScale = defocusFocalLengthScale(focalLength);
+  /** No formed image → treat as heavily defocused (uncapped). */
+  if (focusError === null || !Number.isFinite(focusError)) {
+    return 14 * apertureScale * flScale;
+  }
+  const error = Math.abs(focusError);
+  if (error <= EPS) return 0;
+  /**
+   * No dead-zone slab: any image-plane miss softens immediately so nearby
+   * subjects can be told apart. Gain rises with FL (shallower DOF).
+   */
+  return error * DEFOCUS_BLUR_GAIN * apertureScale * flScale;
+}
+
+/**
+ * Image-plane |focusError| that still counts as acceptably sharp on the
+ * sensor preview — shrinks with longer FL / wider aperture.
+ */
+export function acceptableFocusError(params: {
+  fNumber: number;
+  focalLength: number;
+  sharpBlurStd?: number;
+}): number {
+  const sharp = params.sharpBlurStd ?? 0.55;
+  const gain = DEFOCUS_BLUR_GAIN
+    * defocusApertureScale(params.fNumber)
+    * defocusFocalLengthScale(params.focalLength);
+  return sharp / Math.max(gain, EPS);
+}
+
+/**
+ * Object distance in front of the front glass that places the final image
+ * `imageDistanceFromRear` behind the rear element. Returns null when no
+ * real, finite subject distance produces that image distance.
+ */
+export function objectDistanceForRearImageDistance(params: {
+  separation: number;
+  imageDistanceFromRear: number;
+}): number | null {
+  const f1 = ZOOM_FRONT_FOCAL_LENGTH;
+  const f2 = ZOOM_REAR_FOCAL_LENGTH;
+  const { separation, imageDistanceFromRear: di2 } = params;
+  if (!Number.isFinite(di2) || Math.abs(di2) < EPS) return null;
+
+  const invDo2 = 1 / f2 - 1 / di2;
+  let di1: number;
+  if (Math.abs(invDo2) < EPS) {
+    di1 = separation;
+  } else {
+    const do2 = 1 / invDo2;
+    di1 = separation - do2;
+  }
+  if (!Number.isFinite(di1) || Math.abs(di1) < EPS) return null;
+
+  const invDo1 = 1 / f1 - 1 / di1;
+  if (Math.abs(invDo1) < EPS) return Number.POSITIVE_INFINITY;
+  const do1 = 1 / invDo1;
+  if (!Number.isFinite(do1) || do1 <= EPS) return null;
+  return do1;
+}
+
+export type DepthOfFieldBand = {
+  /** Front-glass → subject distance that is exactly in focus. */
+  focusDistance: number | null;
+  /** Closest acceptably sharp subject distance. */
+  nearDistance: number | null;
+  /** Farthest acceptably sharp subject distance (`Infinity` when unbounded). */
+  farDistance: number | null;
+};
+
+/** Allow close conjugates after the playground metre scale was tightened. */
+const DOF_SEARCH_MIN = 1;
+const DOF_SEARCH_MAX = 6000;
+const DOF_SEARCH_SAMPLES = 48;
+/**
+ * Scene-unit circle of confusion for the bench DOF marks. Sized so the
+ * near–far span clearly thins across the playground’s focal-length range.
+ */
+const DOF_SCENE_CIRCLE_OF_CONFUSION = 0.42;
+
+function twoGroupFocusErrorAt(
+  separation: number,
+  rearToSensor: number,
+  objectDistanceFromFront: number,
+): number | null {
+  return evaluateTwoGroupZoom({
+    separation,
+    objectDistanceFromFront,
+    objectHeight: 0,
+    rearToSensor,
+  }).focusError;
+}
+
+/** Log-spaced subject distances covering the playground working range. */
+function dofSearchDistances(): number[] {
+  const out: number[] = [];
+  const logMin = Math.log(DOF_SEARCH_MIN);
+  const logMax = Math.log(DOF_SEARCH_MAX);
+  for (let i = 0; i < DOF_SEARCH_SAMPLES; i += 1) {
+    const t = i / (DOF_SEARCH_SAMPLES - 1);
+    out.push(Math.exp(logMin + t * (logMax - logMin)));
+  }
+  return out;
+}
+
+function refineObjectDistanceMinError(
+  separation: number,
+  rearToSensor: number,
+  lo: number,
+  hi: number,
+): number {
+  let bestD = lo;
+  let bestAbs = Number.POSITIVE_INFINITY;
+  for (let iter = 0; iter < 18; iter += 1) {
+    const step = (hi - lo) / 8;
+    for (let i = 0; i <= 8; i += 1) {
+      const d = lo + step * i;
+      const err = twoGroupFocusErrorAt(separation, rearToSensor, d);
+      if (err === null) continue;
+      const abs = Math.abs(err);
+      if (abs < bestAbs) {
+        bestAbs = abs;
+        bestD = d;
+      }
+    }
+    lo = Math.max(DOF_SEARCH_MIN, bestD - step);
+    hi = Math.min(DOF_SEARCH_MAX, bestD + step);
+  }
+  return bestD;
+}
+
+/**
+ * Sensor-side circle of confusion diameter in millimetres (thin lens):
+ * `c = (f² / N) · |s − s_f| / [s (s_f − f)]` with f, s, s_f in metres.
+ * Non-finite / huge `focusDistanceM` ≈ focus at infinity.
+ */
+export function circleOfConfusionMm(params: {
+  focalLengthMm: number;
+  fNumber: number;
+  subjectDistanceM: number;
+  focusDistanceM: number;
+}): number {
+  const f = Math.max(params.focalLengthMm, 1) / 1000;
+  const N = Math.max(params.fNumber, 1.2);
+  const s = Math.max(params.subjectDistanceM, f * 1.01);
+  const sfRaw = params.focusDistanceM;
+  const sf = Math.max(
+    !Number.isFinite(sfRaw) || sfRaw <= 0 ? 1e6 : sfRaw,
+    f * 1.01,
+  );
+  return ((f * f) / N) * (Math.abs(s - sf) / (s * (sf - f))) * 1000;
+}
+
+/**
+ * Radius on the live-view panel (px) from a sensor-side CoC **diameter** (mm).
+ * Matches mapping vertical sensor extent → framebuffer height.
+ */
+export function sensorCocDiameterMmToBlurRadiusPx(
+  cocDiameterMm: number,
+  viewportHeightPx: number,
+  sensorHeightMm: number,
+): number {
+  const h = Math.max(sensorHeightMm, 1e-6);
+  const vh = Math.max(viewportHeightPx, 1);
+  return (Math.max(cocDiameterMm, 0) * 0.5 / h) * vh;
+}
+
+/**
+ * Postprocessing CoC buffer magnitude in [0, 1] before `bokehScale` is applied.
+ * Defocus below {@link cocSharpMm} is treated as sharp.
+ */
+export function sensorCocToDofBufferMagnitude(
+  cocDiameterMm: number,
+  viewportHeightPx: number,
+  bokehCapPx: number,
+  sensorHeightMm: number,
+  cocSharpMm: number,
+): number {
+  const excess = Math.max(cocDiameterMm - cocSharpMm, 0);
+  const radiusPx = sensorCocDiameterMmToBlurRadiusPx(
+    excess,
+    viewportHeightPx,
+    sensorHeightMm,
+  );
+  return Math.min(1, radiusPx / Math.max(bokehCapPx, 1));
+}
+
+/**
+ * Classic photography DoF around a focus distance (same length units for
+ * `focalLength`, `focusDistance`, and `circleOfConfusion` — typically mm).
+ *
+ *   H  = f²/(N·c) + f
+ *   D_N = H·s / (H + (s − f))
+ *   D_F = H·s / (H − (s − f))   → ∞ when s ≥ H
+ *
+ * Close focus → thin, nearly symmetric slab. Past hyperfocal → far limit
+ * opens to infinity while the near edge settles near H/2 at s = H.
+ */
+export function classicDepthOfField(params: {
+  focalLength: number;
+  fNumber: number;
+  focusDistance: number;
+  circleOfConfusion?: number;
+}): {
+  hyperfocal: number;
+  nearDistance: number;
+  farDistance: number;
+} {
+  const f = Math.max(params.focalLength, 1);
+  const N = Math.max(params.fNumber, 1.2);
+  const c = params.circleOfConfusion ?? DOF_SCENE_CIRCLE_OF_CONFUSION;
+  const hyperfocal = (f * f) / (N * c) + f;
+  /** Focused at infinity → sharp from the hyperfocal distance out. */
+  if (!Number.isFinite(params.focusDistance) || params.focusDistance >= 1e8) {
+    return {
+      hyperfocal,
+      nearDistance: hyperfocal,
+      farDistance: Number.POSITIVE_INFINITY,
+    };
+  }
+  const s = Math.max(params.focusDistance, f + 1);
+  const nearDistance = (hyperfocal * s) / (hyperfocal + (s - f));
+  if (s >= hyperfocal - EPS) {
+    return {
+      hyperfocal,
+      nearDistance,
+      farDistance: Number.POSITIVE_INFINITY,
+    };
+  }
+  return {
+    hyperfocal,
+    nearDistance,
+    farDistance: (hyperfocal * s) / (hyperfocal - (s - f)),
+  };
+}
+
+/**
+ * Near / focus / far subject distances for the current two-group focus
+ * setting. Focus distance comes from the zoom groups; near/far use classic
+ * DOF so focal length (∝ 1/f²) and aperture visibly change the band width.
+ */
+export function depthOfFieldBandTwoGroup(params: {
+  separation: number;
+  rearToSensor: number;
+  fNumber: number;
+  focalLength: number;
+}): DepthOfFieldBand {
+  const { separation, rearToSensor } = params;
+
+  let focusDistance = objectDistanceForRearImageDistance({
+    separation,
+    imageDistanceFromRear: rearToSensor,
+  });
+  if (focusDistance !== null && !Number.isFinite(focusDistance)) {
+    /** Conjugate is at infinity — keep it; do not fall back to a finite search. */
+  } else if (
+    focusDistance === null
+    || focusDistance < DOF_SEARCH_MIN
+    || focusDistance > DOF_SEARCH_MAX
+  ) {
+    const samples = dofSearchDistances();
+    let bestD = samples[0]!;
+    let bestAbs = Number.POSITIVE_INFINITY;
+    let bestIndex = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const d = samples[i]!;
+      const err = twoGroupFocusErrorAt(separation, rearToSensor, d);
+      if (err === null) continue;
+      const abs = Math.abs(err);
+      if (abs < bestAbs) {
+        bestAbs = abs;
+        bestD = d;
+        bestIndex = i;
+      }
+    }
+    /**
+     * Only accept the search when some subject distance actually focuses
+     * well. Otherwise leave null (invalid mid-travel) instead of inventing
+     * a few-cm “focus” that sticks the UI label.
+     */
+    if (bestAbs < 2) {
+      const lo = samples[Math.max(0, bestIndex - 1)] ?? DOF_SEARCH_MIN;
+      const hi = samples[Math.min(samples.length - 1, bestIndex + 1)] ?? DOF_SEARCH_MAX;
+      focusDistance = refineObjectDistanceMinError(separation, rearToSensor, lo, hi);
+    } else if (focusDistance !== null && focusDistance < DOF_SEARCH_MIN) {
+      /** Keep the analytical close conjugate; do not invent a search floor. */
+    } else {
+      focusDistance = null;
+    }
+  }
+
+  const slab = classicDepthOfField({
+    focalLength: params.focalLength,
+    fNumber: params.fNumber,
+    focusDistance: focusDistance ?? DOF_SEARCH_MAX,
+  });
+
+  return {
+    focusDistance,
+    nearDistance: focusDistance !== null && Number.isFinite(focusDistance)
+      ? Math.min(slab.nearDistance, focusDistance)
+      : slab.nearDistance,
+    farDistance: slab.farDistance,
+  };
+}
+
+/**
+ * Relative scene brightness from aperture area (reference ≈ f/5.6 → 1).
+ * Physical ∝ 1/N² is compressed so wide-open stops stay bright without
+ * washing the live view into low contrast.
+ */
+export function apertureBrightnessMultiplier(
+  fNumber: number,
+  referenceFNumber = 5.6,
+): number {
+  const raw = (referenceFNumber / Math.max(fNumber, 1.2)) ** 2;
+  const stops = Math.log2(Math.max(raw, 1e-6));
+  /** Soft knee: ~±0.9 stops of visual lift instead of full EV swing. */
+  const visual = 2 ** (Math.tanh(stops / 3.2) * 0.9);
+  return Math.min(1.5, Math.max(0.5, visual));
+}
+
+export type SensorFanExposure = {
+  /** Fan rays that clear the iris. */
+  transmittingRays: number;
+  /** Of those, how many strike the sensor strip. */
+  raysOnSensor: number;
+  /** Mean hit height on the sensor (model y, axis = 0). */
+  hitHeight: number | null;
+  /** Half the vertical span of sensor hits — matches the drawn blur disk. */
+  blurHalfHeight: number;
+};
+
+/**
+ * Where the drawn fan actually lands on the sensor strip — same barrel clip as
+ * the diagram. Empty when the bundle misses the chip or never clears the iris.
+ */
+export function sensorExposureFromFanRays(params: {
+  fanRays: FanRayPath[];
+  rearX: number;
+  sensorX: number;
+  sensorYMin: number;
+  sensorYMax: number;
+  barrelHalfHeight: number;
+}): SensorFanExposure {
+  const {
+    fanRays,
+    rearX,
+    sensorX,
+    sensorYMin,
+    sensorYMax,
+    barrelHalfHeight,
+  } = params;
+  const hits: number[] = [];
+  let transmittingRays = 0;
+
+  for (const ray of fanRays) {
+    if (!ray.transmits || ray.solid.length < 2) continue;
+    transmittingRays += 1;
+    const displayed = rayDisplayPath(
+      ray.solid,
+      rearX,
+      sensorX,
+      sensorYMin,
+      sensorYMax,
+      sensorX + 40,
+      true,
+      barrelHalfHeight,
+    );
+    const end = displayed[displayed.length - 1];
+    if (!end || Math.abs(end.x - sensorX) > 1) continue;
+    if (end.y >= sensorYMin - EPS && end.y <= sensorYMax + EPS) {
+      hits.push(end.y);
+    }
+  }
+
+  if (hits.length === 0) {
+    return {
+      transmittingRays,
+      raysOnSensor: 0,
+      hitHeight: null,
+      blurHalfHeight: 0,
+    };
+  }
+
+  const hitHeight = hits.reduce((sum, y) => sum + y, 0) / hits.length;
+  const spanHalf = (Math.max(...hits) - Math.min(...hits)) / 2;
+  const fromMean = Math.max(...hits.map((y) => Math.abs(y - hitHeight)));
+  return {
+    transmittingRays,
+    raysOnSensor: hits.length,
+    hitHeight,
+    blurHalfHeight: Math.max(spanHalf, fromMean),
+  };
 }
 
 /**
  * Mild converging front group. Short enough that a normal subject is outside
  * its focal length, long enough that the bundle does not meet before the rear glass.
  */
-export const ZOOM_FRONT_FOCAL_LENGTH = 140;
+export const ZOOM_FRONT_FOCAL_LENGTH = 78;
 /** Rear group. Brings the still-converging bundle to a focus behind itself. */
-export const ZOOM_REAR_FOCAL_LENGTH = 28;
+export const ZOOM_REAR_FOCAL_LENGTH = 16;
 /** Closest the element centers may sit, so the drawn lenses do not overlap. */
-export const ZOOM_MIN_SEPARATION = 30;
+export const ZOOM_MIN_SEPARATION = 16;
 
-function combinedFocalLengthForSeparation(separation: number): number {
+export function combinedFocalLengthForSeparation(separation: number): number {
   const f1 = ZOOM_FRONT_FOCAL_LENGTH;
   const f2 = ZOOM_REAR_FOCAL_LENGTH;
   const inv = 1 / f1 + 1 / f2 - separation / (f1 * f2);
   return 1 / inv;
 }
 
-/** Slider ends: wide end keeps the glasses apart, long end keeps the focus behind the rear glass. */
+/** Playground slider range (photography-typical mm). */
+export const ZOOM_FOCAL_LENGTH_UI_MIN = 16;
+export const ZOOM_FOCAL_LENGTH_UI_MAX = 300;
+/** Keep a little positive back-focus so the infinity stop stays drawable. */
+const ZOOM_MIN_BACK_FOCUS = 4.5;
+/**
+ * Fraction of the optical separation range the 16–300 mm slider may use.
+ * Caps tele barrel extension so the model does not stretch across the bench.
+ */
+const ZOOM_UI_SEPARATION_SPAN = 0.36;
+
 export function zoomFocalLengthLimits(): { min: number; max: number } {
-  const maxSeparation = ZOOM_FRONT_FOCAL_LENGTH - 40;
   return {
-    min: Math.ceil(combinedFocalLengthForSeparation(ZOOM_MIN_SEPARATION)),
-    max: Math.floor(combinedFocalLengthForSeparation(maxSeparation)),
+    min: ZOOM_FOCAL_LENGTH_UI_MIN,
+    max: ZOOM_FOCAL_LENGTH_UI_MAX,
   };
 }
 
-/** Gap between the two elements for a target combined focal length. */
+/** Separations the two-group barrel can draw with a real infinity stop. */
+export function zoomOpticalSeparationLimits(): { min: number; max: number } {
+  const min = ZOOM_MIN_SEPARATION;
+  let max = min;
+  for (
+    let sep = min;
+    sep <= ZOOM_FRONT_FOCAL_LENGTH - 1;
+    sep += 0.25
+  ) {
+    if (rearFocalDistance(sep) < ZOOM_MIN_BACK_FOCUS) break;
+    max = sep;
+  }
+  return { min, max };
+}
+
+/**
+ * Gap between the two elements for a UI focal-length setting.
+ * Separation (and thus barrel length) moves linearly across the 16–300 mm
+ * slider within a capped fraction of the optical range.
+ */
 export function zoomGroupSeparation(combinedFocalLength: number): number {
-  const f1 = ZOOM_FRONT_FOCAL_LENGTH;
-  const f2 = ZOOM_REAR_FOCAL_LENGTH;
-  return f1 * f2 * (1 / f1 + 1 / f2 - 1 / combinedFocalLength);
+  const { min, max } = zoomOpticalSeparationLimits();
+  if (!(combinedFocalLength > 0) || !Number.isFinite(combinedFocalLength)) {
+    return min;
+  }
+  const t = Math.min(
+    1,
+    Math.max(
+      0,
+      (combinedFocalLength - ZOOM_FOCAL_LENGTH_UI_MIN)
+      / (ZOOM_FOCAL_LENGTH_UI_MAX - ZOOM_FOCAL_LENGTH_UI_MIN),
+    ),
+  );
+  const uiMax = min + (max - min) * ZOOM_UI_SEPARATION_SPAN;
+  return min + t * (uiMax - min);
+}
+
+/** Infinity barrel length (front glass → sensor) for a UI focal length. */
+export function zoomBarrelLength(combinedFocalLength: number): number {
+  const sep = zoomGroupSeparation(combinedFocalLength);
+  return sep + rearFocalDistance(sep);
 }
 
 function signedImageDistance(
@@ -756,6 +1228,97 @@ export function rearFocalDistance(separation: number): number {
   const slope2 = slope1 - y2 / ZOOM_REAR_FOCAL_LENGTH;
   if (Math.abs(slope2) < EPS) return Number.POSITIVE_INFINITY;
   return -y2 / slope2;
+}
+
+/**
+ * Axis-parallel demo rays through the two groups. They meet on-axis at the
+ * rear focal point — the distance that tracks the combined focal length.
+ */
+export function buildFocalLengthParallelRays(params: {
+  frontX: number;
+  rearX: number;
+  /** Heights above/below the axis for the incoming parallel bundle. */
+  heights: readonly number[];
+  startX: number;
+  drawEndX: number;
+  lensHalfHeight: number;
+  barrelHalfHeight: number;
+}): {
+  rays: LensPoint[][];
+  rearFocalX: number;
+  frontFocalX: number;
+  combinedFocalLength: number;
+  /** Rear principal plane (H′); F′ lies one focal length behind it. */
+  rearPrincipalX: number;
+} {
+  const {
+    frontX,
+    rearX,
+    heights,
+    startX,
+    drawEndX,
+    lensHalfHeight,
+    barrelHalfHeight,
+  } = params;
+  const separation = rearX - frontX;
+  const combinedFocalLength = combinedFocalLengthForSeparation(separation);
+  const backFocus = rearFocalDistance(separation);
+  const rearFocalX = rearX + backFocus;
+  const frontFocus = combinedFocalLength * (1 - separation / ZOOM_REAR_FOCAL_LENGTH);
+  const frontFocalX = frontX - frontFocus;
+  const rearPrincipalX = rearFocalX - combinedFocalLength;
+  const rays: LensPoint[][] = [];
+
+  for (const height of heights) {
+    if (Math.abs(height) < EPS) {
+      rays.push([
+        { x: startX, y: 0 },
+        { x: drawEndX, y: 0 },
+      ]);
+      continue;
+    }
+    if (Math.abs(height) > lensHalfHeight + EPS) continue;
+
+    const origin = { x: startX, y: height };
+    const frontPt = { x: frontX, y: height };
+    const slopeAfterFront = -height / ZOOM_FRONT_FOCAL_LENGTH;
+    const toRear = travelUntil(
+      height,
+      slopeAfterFront,
+      rearX - frontX,
+      barrelHalfHeight,
+    );
+    const rearApproach = { x: frontX + toRear.distance, y: toRear.y };
+    if (toRear.hitWall || Math.abs(toRear.y) > lensHalfHeight + EPS) {
+      rays.push([origin, frontPt, rearApproach]);
+      continue;
+    }
+    const rearPt = { x: rearX, y: toRear.y };
+    const slopeAfterRear = slopeAfterFront - toRear.y / ZOOM_REAR_FOCAL_LENGTH;
+    let endX = drawEndX;
+    let endY = toRear.y + slopeAfterRear * (drawEndX - rearX);
+    /** Stop on the axis at F′ when the ray is heading toward it. */
+    if (
+      Number.isFinite(backFocus)
+      && Math.abs(slopeAfterRear) > EPS
+      && Math.sign(toRear.y) !== Math.sign(slopeAfterRear)
+    ) {
+      const tAxis = -toRear.y / slopeAfterRear;
+      if (tAxis > EPS) {
+        endX = rearX + tAxis;
+        endY = 0;
+      }
+    }
+    rays.push([origin, frontPt, rearPt, { x: endX, y: endY }]);
+  }
+
+  return {
+    rays,
+    rearFocalX,
+    frontFocalX,
+    combinedFocalLength,
+    rearPrincipalX,
+  };
 }
 
 export type TwoGroupImage = {
@@ -839,7 +1402,8 @@ function travelUntil(
 
 /**
  * Fan through two elements. Each surface bends with its own power.
- * Rays that miss the iris stop on the blades between the two elements,
+ * Samples the radial arc that strikes the glass — wider (more rays) when closer
+ * or zoomed in. Rays that miss the iris stop on the blades between the elements,
  * unless they leave the tube first.
  */
 export function buildTwoGroupFanRays(params: {
@@ -871,7 +1435,15 @@ export function buildTwoGroupFanRays(params: {
   if (span === null || rearX <= frontX + EPS) return [];
 
   const spanWidth = span.max - span.min;
-  const count: number = FAN_VISIBLE_RAYS;
+  const count = Math.min(
+    TWO_GROUP_FAN_RAYS_MAX,
+    Math.max(
+      TWO_GROUP_FAN_RAYS_MIN,
+      Math.round(
+        TWO_GROUP_FAN_RAYS_MIN * (spanWidth / Math.max(TWO_GROUP_FAN_RAYS_REF_SPAN, EPS)),
+      ),
+    ),
+  );
   const inset = spanWidth * 0.004;
   const gap = rearX - frontX;
   const rimEmit = emitRadius > EPS;

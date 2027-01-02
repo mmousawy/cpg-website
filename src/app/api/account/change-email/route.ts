@@ -6,7 +6,7 @@ import ChangeEmailTemplate from '@/emails/auth/change-email';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 // Generate a secure random token
 function generateToken(): string {

@@ -9,7 +9,7 @@ import {
   sunDiskForExposure,
   sunHighlightStrength,
 } from './exposureScene';
-import { exposureStops } from './exposureStops';
+import { exposureStops, LEARN_ND32_STOPS } from './exposureStops';
 
 describe('exposureScene', () => {
   it('is 1× at the reference triangle settings', () => {
@@ -73,6 +73,9 @@ describe('exposureScene', () => {
 
     const tooBright = focusExposureCorrection(1, stops, isos);
     expect(tooBright.reachable).toBe(false);
+
+    const withNd = focusExposureCorrection(1, stops, isos, LEARN_ND32_STOPS);
+    expect(withNd.reachable).toBe(true);
   });
 
   it('is pitch black at the darkest settings, and a couple of stops earlier', () => {
@@ -88,13 +91,13 @@ describe('exposureScene', () => {
     };
 
     expect(hint(2.8, 1 / 1000, 200)).toBe('Near a neutral baseline');
-    expect(hint(2.8, 1 / 1000, 400)).toBe('Brighter than a neutral baseline');
-    expect(hint(2.8, 1 / 1000, 100)).toBe('Darker than a neutral baseline');
-    expect(hint(2.8, 1 / 250, 200)).toContain('Brighter than a neutral baseline');
-    expect(hint(2.8, 1 / 4000, 200)).toContain('Darker than a neutral baseline');
-    expect(hint(2.8, 1 / 125, 200)).toMatch(/highlights clipping|blown highlights/);
+    expect(hint(2.8, 1 / 1000, 400)).toBe('Brighter than neutral');
+    expect(hint(2.8, 1 / 1000, 100)).toBe('Darker than neutral');
+    expect(hint(2.8, 1 / 250, 200)).toContain('Brighter than neutral');
+    expect(hint(2.8, 1 / 4000, 200)).toContain('Darker than neutral');
+    expect(hint(2.8, 1 / 125, 200)).toMatch(/Highlights clipping|Highlights clipped to white/);
     expect(exposureClipOverlays(exposureStops(2.8, 1 / 1000, 6400)).white).toBe(1);
-    expect(hint(16, 1 / 1000, 100)).toMatch(/shadows clipping|Clipped to black/);
+    expect(hint(16, 1 / 1000, 100)).toMatch(/shadows clipping|Shadows clipped to black/);
   });
 
   it('does not crush the frame to black a couple of steps under neutral', () => {

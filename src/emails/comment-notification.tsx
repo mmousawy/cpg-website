@@ -1,4 +1,4 @@
-import { Column, Img, Link, Row, Section, Text } from '@react-email/components';
+import { Column, Img, Link, Row, Section, Text } from 'react-email';
 
 import { getEmailSiteUrl, toAbsoluteEmailUrl } from '@/emails/utils/siteUrl';
 import {

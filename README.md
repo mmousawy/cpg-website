@@ -351,7 +351,7 @@ That command generates `src/database.types.ts` on the VPS, runs [`scripts/postpr
 **Manual — SSH + redirect** (same post-process step; use if you are not using `db:sync`):
 
 ```bash
-ssh ubuntu@57.129.6.153 "npx supabase gen types typescript --db-url 'postgresql://postgres.<tenant-ref>:<password>@localhost:5432/postgres' --schema public" > ./src/database.types.ts
+ssh ubuntu@57.129.6.153 "npx supabase gen types typescript --remote='postgresql://postgres.<tenant-ref>:<password>@localhost:5432/postgres' --schema public" > ./src/database.types.ts
 pnpm db:types
 ```
 
@@ -360,7 +360,7 @@ The CLI runs on the VPS via SSH; `localhost` in the URL is Postgres on that host
 **Supabase Cloud** (no SSH):
 
 ```bash
-npx supabase gen types typescript --project-id "your-project-id" > ./src/database.types.ts
+npx supabase gen types typescript --remote="your-project-id" > ./src/database.types.ts
 pnpm db:types
 ```
 

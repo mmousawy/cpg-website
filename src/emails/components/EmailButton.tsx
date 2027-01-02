@@ -1,4 +1,4 @@
-import { Link } from '@react-email/components';
+import { Link } from 'react-email';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { emailPrimaryButtonStyle, emailSecondaryButtonStyle } from './styles';

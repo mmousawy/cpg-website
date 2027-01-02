@@ -1,5 +1,8 @@
 export const LEARN_PAGE_CLASS = 'learn-page';
 
+/** Set on `<html>` while the lesson presenter is in browser fullscreen. */
+export const LEARN_PRESENTER_FULLSCREEN_CLASS = 'learn-presenter-fullscreen';
+
 export function isLearnCatalogPath(pathname: string) {
   return pathname === '/learn';
 }

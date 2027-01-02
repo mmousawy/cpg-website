@@ -5,7 +5,7 @@ import { revalidateEventAttendees } from '@/app/actions/revalidate';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import { CancelEmail } from '../../../emails/cancel';
 
 export async function POST(request: NextRequest) {

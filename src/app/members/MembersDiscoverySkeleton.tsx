@@ -1,7 +1,6 @@
 import StickySectionHeading from '@/components/layout/StickySectionHeading';
 import TagCloudSkeleton from '@/components/shared/TagCloudSkeleton';
 
-const PILL_WIDTHS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const INTEREST_LABEL_WIDTHS = [52, 90, 64, 84, 70, 50, 50, 56, 44, 64, 56, 70, 48, 68, 52, 84];
 export default function MembersDiscoverySkeleton() {
   return (
@@ -189,11 +188,10 @@ function InterestCardsSkeleton() {
             className="flex items-center gap-3 mb-3 h-5"
           >
             <div
-              className="h-5 rounded bg-background-medium"
-              style={{ width: PILL_WIDTHS[i % PILL_WIDTHS.length] }}
+              className="h-5 min-w-0 flex-1 rounded bg-background-medium"
             />
             <div
-              className="h-4 w-16 rounded bg-background-medium"
+              className="size-4 shrink-0 rounded bg-background-medium"
             />
           </div>
           <div
@@ -206,6 +204,9 @@ function InterestCardsSkeleton() {
               />
             ))}
           </div>
+          <div
+            className="mt-2 h-4 w-16 rounded bg-background-medium"
+          />
         </div>
       ))}
     </div>

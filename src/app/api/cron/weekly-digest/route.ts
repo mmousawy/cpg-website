@@ -7,7 +7,7 @@ import { isServiceAccountFromProfileRow } from '@/lib/auth/serviceAccount';
 import { isAdminNotificationType, isEventNotificationType, type NotificationWithActor } from '@/types/notifications';
 import { encrypt } from '@/utils/encrypt';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 const BATCH_SIZE = 100;
 

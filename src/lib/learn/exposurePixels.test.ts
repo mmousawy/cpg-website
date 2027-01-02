@@ -40,14 +40,14 @@ describe('exposure pixels', () => {
   it('calls a 3× bright frame blown compared with neutral', () => {
     const neutral = measureExposurePixels(scene, 10, 8, layers());
     const hot = measureExposurePixels(scene, 10, 8, layers({ brightness: 3 }));
-    expect(exposureHintFromPixels(hot, neutral)).toBe('Clipped to white — blown highlights');
+    expect(exposureHintFromPixels(hot, neutral)).toBe('Highlights clipped to white');
     expect(exposureHintFromPixels(neutral, neutral)).toBe('Near a neutral baseline');
   });
 
   it('calls a crushed frame lost shadow detail', () => {
     const neutral = measureExposurePixels(scene, 10, 8, layers());
     const dark = measureExposurePixels(scene, 10, 8, layers({ brightness: 0.15, clipBlack: 0.8 }));
-    expect(exposureHintFromPixels(dark, neutral)).toMatch(/Darker than a neutral baseline|Clipped to black/);
+    expect(exposureHintFromPixels(dark, neutral)).toMatch(/Darker than neutral|Shadows clipped to black/);
   });
 
   it('counts the measured tones directly', () => {

@@ -89,6 +89,8 @@ export const routes = {
   },
   learn: {
     label: 'Learn',
+    /** Overview at `/learn` (sidebar + hub page), distinct from global nav label. */
+    hubLabel: 'Learning hub',
     url: '/learn',
   },
   help: {

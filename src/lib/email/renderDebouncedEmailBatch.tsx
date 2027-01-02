@@ -1,5 +1,4 @@
-import { render } from '@react-email/render';
-import { Section } from '@react-email/components';
+import { render, Section } from 'react-email';
 
 import { CommentNotificationEmail, getCommentNotificationSubject } from '@/emails/comment-notification';
 import { MentionNotificationEmail, getMentionNotificationSubject } from '@/emails/mention-notification';

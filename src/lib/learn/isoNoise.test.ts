@@ -8,10 +8,10 @@ import {
 } from './isoNoise';
 
 describe('isoNoiseGrainLayer', () => {
-  it('is subtle at base ISO', () => {
+  it('is clean at base ISO', () => {
     const at100 = isoNoiseGrainLayer(100);
-    expect(at100.opacity).toBeCloseTo(LEARN_ISO_NOISE_FLOOR_OPACITY, 5);
-    expect(at100.opacity).toBeLessThan(0.12);
+    expect(at100.opacity).toBe(LEARN_ISO_NOISE_FLOOR_OPACITY);
+    expect(at100.opacity).toBe(0);
     expect(at100.chromaStrength).toBe(0);
   });
 

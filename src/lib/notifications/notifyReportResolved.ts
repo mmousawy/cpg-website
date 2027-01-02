@@ -1,4 +1,4 @@
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 import { ReportResolvedEmail } from '@/emails/report-resolved';
 import { isTestEmail } from '@/lib/auth/isTestEmail';

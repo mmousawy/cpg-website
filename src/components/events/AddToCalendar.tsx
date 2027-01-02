@@ -3,7 +3,7 @@ import { CPGEvent } from '@/types/events';
 import {
   Link,
   Section,
-} from '@react-email/components';
+} from 'react-email';
 
 import AddToCalendarDropdown from '@/components/events/AddToCalendarDropdown';
 import EmailHeading from '@/emails/components/EmailHeading';

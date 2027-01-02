@@ -2,7 +2,7 @@ import {
   Img,
   Section,
   Text,
-} from '@react-email/components';
+} from 'react-email';
 
 import { getEmailAssetsUrl } from '@/emails/utils/siteUrl';
 

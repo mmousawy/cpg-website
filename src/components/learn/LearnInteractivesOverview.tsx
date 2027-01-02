@@ -1,14 +1,17 @@
 import clsx from 'clsx';
-import Link from 'next/link';
 
-import { routes } from '@/config/routes';
-import { learnInteractiveCatalog } from '@/content/learn/interactives/catalog';
+import {
+  learnInteractiveCatalog,
+  learnInteractivesOutlineSummary,
+} from '@/content/learn/interactives/catalog';
 
 import LearnInteractiveCatalogCard from './LearnInteractiveCatalogCard';
 import {
   learnDesktopOverviewPad,
+  learnDesktopPageGutter,
   learnMobileBodyPad,
   learnMobileScrollBottomPad,
+  learnOverviewColumnClass,
 } from './learnMobileChrome';
 import LearnInteractivesOverviewMobileHeader from './LearnInteractivesOverviewMobileHeader';
 import LearnScrollPane from './LearnScrollPane';
@@ -16,7 +19,7 @@ import LearnScrollPane from './LearnScrollPane';
 export default function LearnInteractivesOverview() {
   return (
     <LearnScrollPane
-      className="sm:px-8 lg:px-12"
+      className={learnDesktopPageGutter}
     >
       <LearnInteractivesOverviewMobileHeader />
       <div
@@ -24,39 +27,26 @@ export default function LearnInteractivesOverview() {
           learnMobileBodyPad,
           learnDesktopOverviewPad,
           learnMobileScrollBottomPad,
+          learnOverviewColumnClass,
         )}
       >
         <header
-          className="mb-8 hidden max-w-3xl sm:block"
+          className="mb-8 hidden sm:block"
         >
-          <p
-            className="text-sm font-medium text-foreground/60"
-          >
-            <Link
-              href={routes.learn.url}
-              prefetch={false}
-              className="text-primary hover:underline"
-            >
-              Learn
-            </Link>
-            {' '}
-            / Interactives
-          </p>
           <h1
-            className="mt-2 font-heading text-3xl font-semibold text-foreground sm:text-4xl"
+            className="font-heading text-3xl font-semibold text-foreground sm:text-4xl"
           >
             Interactive labs
           </h1>
           <p
             className="mt-3 text-base leading-relaxed text-foreground/80 sm:text-lg"
           >
-            Hands-on diagrams and simulators from the lessons, on their own pages. Useful when you
-            want to explore without stepping through every slide.
+            {learnInteractivesOutlineSummary}
           </p>
         </header>
 
         <ul
-          className="flex max-w-3xl flex-col gap-3 sm:gap-4"
+          className="flex flex-col gap-3 sm:gap-4"
         >
           {learnInteractiveCatalog.map((entry, index) => (
             <li

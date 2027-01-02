@@ -4,6 +4,8 @@ import { getLearnLessonSlugs } from '@/content/learn';
 
 import {
   clampSlideIndex,
+  isCurrentLearnLessonPath,
+  learnSlideHref,
   nextSlideIndex,
   parseSlideHash,
   previousSlideIndex,
@@ -30,6 +32,14 @@ describe('learn navigation', () => {
     expect(parseSlideHash('slide-4')).toBe(4);
     expect(parseSlideHash('#intro')).toBeNull();
     expect(slideHash(7)).toBe('#slide-7');
+  });
+
+  it('builds lesson slide hrefs and detects lesson paths', () => {
+    expect(learnSlideHref('exposure', 5, '/learn')).toBe('/learn/exposure#slide-5');
+    expect(isCurrentLearnLessonPath('/learn/exposure', 'exposure', '/learn')).toBe(true);
+    expect(isCurrentLearnLessonPath('/learn/interactives/camera-anatomy', 'exposure', '/learn')).toBe(
+      false,
+    );
   });
 });
 

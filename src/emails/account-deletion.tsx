@@ -1,4 +1,4 @@
-import { Section } from '@react-email/components';
+import { Section } from 'react-email';
 
 import EmailButton from './components/EmailButton';
 import EmailDivider from './components/EmailDivider';

@@ -18,7 +18,7 @@ import {
 } from '@/lib/memberReview/ipBlocking';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminMember, AdminMemberActivity, AdminMemberSignupSignal } from '@/types/adminMember';

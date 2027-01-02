@@ -1,4 +1,4 @@
-import { Link, Section, Text } from '@react-email/components';
+import { Link, Section, Text } from 'react-email';
 
 import { FEEDBACK_SUBJECTS } from '@/types/feedback';
 

@@ -14,8 +14,14 @@ export type LearnInteractiveCatalogEntry = {
   id: LearnInteractiveId;
   title: string;
   summary: string;
-  lessonSlug: string;
+  /** Parent lesson when the lab also appears in a slide deck. */
+  lessonSlug?: string;
   screenshot: LearnInteractiveScreenshot;
+  /**
+   * When true, the lab stays reachable at its URL but Learn listings show
+   * it as Soon and do not link to it.
+   */
+  comingSoon?: boolean;
 };
 
 /** Overview card for the interactive hub (`/learn/interactives`). */
@@ -32,8 +38,8 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
       'Tap numbered callouts on front, back, and bottom views to learn what each control is called.',
     lessonSlug: 'whats-on-your-camera',
     screenshot: {
-      src: '/learn/screenshots/camera-anatomy.webp',
-      alt: 'Camera part atlas with labeled callouts on a camera diagram',
+      src: '/learn/screenshots/camera-anatomy-placeholder.svg',
+      alt: 'Placeholder preview for the Camera part atlas lab',
     },
   },
   {
@@ -43,22 +49,26 @@ export const learnInteractiveCatalog: LearnInteractiveCatalogEntry[] = [
       'Adjust aperture, shutter speed, and ISO together and see how brightness and trade-offs change in the scene.',
     lessonSlug: 'exposure',
     screenshot: {
-      src: '/learn/screenshots/exposure-triangle.webp',
-      alt: 'Exposure triangle simulator with sliders and a live scene preview',
+      src: '/learn/screenshots/exposure-triangle-placeholder.svg',
+      alt: 'Placeholder preview for the Exposure triangle playground lab',
     },
   },
   {
-    id: 'thin-lens-rays',
-    title: 'Thin-lens ray playground',
+    id: 'field-camera',
+    title: 'Field camera',
     summary:
-      'Move the subject and focal length to see how rays converge on the sensor and when the image is in focus.',
-    lessonSlug: 'physics-of-cameras',
+      'Walk a meadow in first person through a live viewfinder — aperture, shutter, ISO, and focus — or switch to a third-person optical bench with the sensor tucked in the corner.',
     screenshot: {
-      src: '/learn/screenshots/thin-lens-rays.webp',
-      alt: 'Thin-lens ray diagram with object, lens, and sensor',
+      src: '/learn/screenshots/field-camera-placeholder.svg',
+      alt: 'Placeholder preview for the Field camera lab',
     },
+    comingSoon: true,
   },
 ];
+
+/** Learn hub — broad definition of interactive labs. */
+export const learnInteractivesOutlineSummary =
+  'Diagrams and simulators with controls you can adjust in the browser.';
 
 const catalogById = new Map(
   learnInteractiveCatalog.map((entry) => [entry.id, entry]),
@@ -78,6 +88,10 @@ export function learnInteractivePath(id: LearnInteractiveId): string {
   return `${learnInteractivesHubPath()}/${id}`;
 }
 
+export function isLearnInteractiveLabOutlineItem(item: { path?: string }): boolean {
+  return item.path?.startsWith(`${learnInteractivesHubPath()}/`) ?? false;
+}
+
 export function learnInteractiveIdFromPath(pathname: string): LearnInteractiveId | null {
   const prefix = `${learnInteractivesHubPath()}/`;
   if (!pathname.startsWith(prefix)) {
@@ -89,6 +103,7 @@ export function learnInteractiveIdFromPath(pathname: string): LearnInteractiveId
     : null;
 }
 
-export function lessonTitleForInteractive(entry: LearnInteractiveCatalogEntry): string {
+export function lessonTitleForInteractive(entry: LearnInteractiveCatalogEntry): string | null {
+  if (!entry.lessonSlug) return null;
   return getLearnLessonBySlug(entry.lessonSlug)?.title ?? entry.lessonSlug;
 }

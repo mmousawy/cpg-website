@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { revalidateEventAttendees } from '@/app/actions/revalidate';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import { ConfirmEmail } from '../../../emails/confirm';
 
 export async function POST(request: NextRequest) {

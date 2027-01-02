@@ -1,4 +1,4 @@
-import { Column, Img, Link, Row, Section, Text } from '@react-email/components';
+import { Column, Img, Link, Row, Section, Text } from 'react-email';
 
 import type { NotificationWithActor } from '@/types/notifications';
 import { getSupabaseStorageHosts } from '@/utils/supabaseHosts';

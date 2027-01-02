@@ -4,7 +4,7 @@ import { appThemes } from '@/hooks/useAppTheme';
 
 const themes = appThemes;
 
-export default async function ThemeProviderShell({
+export default function ThemeProviderShell({
   children,
 }: {
   children: React.ReactNode;

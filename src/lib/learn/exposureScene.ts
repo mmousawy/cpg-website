@@ -96,13 +96,14 @@ export function focusExposureCorrection(
   shutterSec: number,
   apertures: readonly number[],
   isoStops: readonly number[],
+  ndStops = 0,
 ) {
   let aperture = apertures[0] ?? 2.8;
   let iso = isoStops[0] ?? 100;
-  let delta = exposureStops(aperture, shutterSec, iso) - LEARN_EXPOSURE_REFERENCE_STOPS;
+  let delta = exposureStops(aperture, shutterSec, iso, ndStops) - LEARN_EXPOSURE_REFERENCE_STOPS;
   for (const nextAperture of apertures) {
     for (const nextIso of isoStops) {
-      const next = exposureStops(nextAperture, shutterSec, nextIso) - LEARN_EXPOSURE_REFERENCE_STOPS;
+      const next = exposureStops(nextAperture, shutterSec, nextIso, ndStops) - LEARN_EXPOSURE_REFERENCE_STOPS;
       if (Math.abs(next) < Math.abs(delta)) {
         aperture = nextAperture;
         iso = nextIso;
@@ -115,11 +116,11 @@ export function focusExposureCorrection(
 
 /** Hint for the exposure preview. Brighter and darker use the same distance from neutral. */
 export function exposureBaselineHint(delta: number, clipWhite: number, clipBlack: number): string {
-  if (clipWhite >= 0.97) return 'Clipped to white — blown highlights';
-  if (clipBlack >= 0.97) return 'Clipped to black — lost shadow detail';
-  if (delta > 0 && clipWhite > 0.18) return 'Brighter than a neutral baseline — highlights clipping';
-  if (delta < 0 && clipBlack > 0.18) return 'Darker than a neutral baseline — shadows clipping';
-  if (delta > 0.2) return 'Brighter than a neutral baseline';
-  if (delta < -0.2) return 'Darker than a neutral baseline';
+  if (clipWhite >= 0.97) return 'Highlights clipped to white';
+  if (clipBlack >= 0.97) return 'Shadows clipped to black';
+  if (delta > 0 && clipWhite > 0.18) return 'Too bright. Highlights clipping';
+  if (delta < 0 && clipBlack > 0.18) return 'Too dark. Shadows clipping';
+  if (delta > 0.2) return 'Brighter than neutral';
+  if (delta < -0.2) return 'Darker than neutral';
   return 'Near a neutral baseline';
 }

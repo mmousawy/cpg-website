@@ -213,22 +213,11 @@ function RandomInterestsSection({ randomInterests }: { randomInterests: MembersD
           <div
             className="flex items-center gap-3 mb-3"
           >
-            <div
-              className="flex items-center min-w-0 flex-1"
+            <span
+              className="min-w-0 flex-1 truncate font-medium text-sm group-hover:text-primary transition-colors"
             >
-              <span
-                className="font-medium text-sm group-hover:text-primary transition-colors"
-              >
-                {interest.name}
-              </span>
-              <span
-                className="ml-2 text-xs text-foreground/40"
-              >
-                {interest.count || 0}
-                {' '}
-                {(interest.count || 0) === 1 ? 'member' : 'members'}
-              </span>
-            </div>
+              {interest.name}
+            </span>
             <svg
               className="size-4 shrink-0 text-foreground/30 group-hover:text-primary transition-colors"
               fill="none"
@@ -257,13 +246,20 @@ function RandomInterestsSection({ randomInterests }: { randomInterests: MembersD
             ))}
             {members.length > 4 && (
               <div
-                className="z-10 flex size-12 shrink-0 items-center justify-center rounded-full bg-background-medium border-2 border-background text-sm font-semibold text-foreground/80"
+                className="z-10 flex size-12 shrink-0 items-center justify-center rounded-full bg-background-medium ring-2 ring-background-light text-sm font-semibold text-foreground/80"
               >
                 +
                 {members.length - 4}
               </div>
             )}
           </div>
+          <p
+            className="mt-2 text-xs text-foreground/40"
+          >
+            {interest.count || 0}
+            {' '}
+            {(interest.count || 0) === 1 ? 'member' : 'members'}
+          </p>
         </Link>
       ))}
     </div>

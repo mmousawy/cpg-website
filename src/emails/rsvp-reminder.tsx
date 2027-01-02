@@ -1,4 +1,4 @@
-import { Link, Section } from '@react-email/components';
+import { Link, Section } from 'react-email';
 
 import { CPGEvent } from '@/types/events';
 

@@ -1,7 +1,7 @@
 export type LearnFocusPlane = 'far' | 'distant' | 'mid' | 'near' | 'foreground';
 
 /** Distance from the camera. Extra meters matter less the farther a plane already is. */
-const PLANE_DISTANCE_M: Record<LearnFocusPlane, number> = {
+export const PLANE_DISTANCE_M: Record<LearnFocusPlane, number> = {
   foreground: 5,
   near: 20,
   mid: 60,
@@ -10,7 +10,9 @@ const PLANE_DISTANCE_M: Record<LearnFocusPlane, number> = {
 };
 
 /** SVG depth groups, back to front. */
-const LAYER_PLANES = ['far', 'far', 'distant', 'mid', 'near', 'foreground'] as const satisfies readonly LearnFocusPlane[];
+export const LAYER_PLANES = ['far', 'far', 'distant', 'mid', 'near', 'foreground'] as const satisfies readonly LearnFocusPlane[];
+
+export const LAYER_COUNT = LAYER_PLANES.length;
 
 /** Blur between the nearest and farthest plane at the widest aperture. */
 const MAX_PLANE_SEPARATION_BLUR = 10;

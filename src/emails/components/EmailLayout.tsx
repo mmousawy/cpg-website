@@ -5,7 +5,7 @@ import {
   Html,
   Preview,
   Tailwind,
-} from '@react-email/components';
+} from 'react-email';
 import type { ReactNode } from 'react';
 
 import Footer, { EmailSocialLinks } from './Footer';

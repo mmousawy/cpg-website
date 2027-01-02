@@ -23,15 +23,19 @@ import {
   measureExposurePixels,
   type ExposurePixelSample,
 } from '@/lib/learn/exposurePixels';
-import { exposureStops } from '@/lib/learn/exposureStops';
+import { exposureStops, LEARN_ND32_STOPS } from '@/lib/learn/exposureStops';
 import type { LearnFocusPlane } from '@/lib/learn/focusPlane';
+import type { ExposureTriangleGoalId } from '@/lib/learn/exposureTriangleGoals';
 import { isoNoiseGrainLayer } from '@/lib/learn/isoNoise';
-import { shutterMotionBlurStdX } from '@/lib/learn/shutterMotionBlur';
+import { cloudMotionBlurStdX, foliageSwayDeg, shutterMotionBlurStdX, waterfallVariantForShutter } from '@/lib/learn/shutterMotionBlur';
 
 import { layeredPhotoSceneColors as sceneColors } from './layeredPhotoSceneColors';
 import { rasterizeSvg } from './rasterizeSvg';
 import { LEARN_SCENE_TRANSITION_MS, learnSceneTransition } from './useAnimatedNumbers';
 import ExposureHistogram from './ExposureHistogram';
+import ExposureTriangleGuidePanel, { type ExposureGuideSectionId } from './ExposureTriangleGuidePanel';
+import ExposureTriangleNdOverlay from './ExposureTriangleNdOverlay';
+import ExposureTriangleSettingsLetterbox from './ExposureTriangleSettingsLetterbox';
 import IsoNoiseGrainOverlay from './IsoNoiseGrainOverlay';
 import LayeredPhotoScene, { FOCUS_MARK_HIDE_MS, FocusSquare, type LearnFocusMark } from './LayeredPhotoScene';
 
@@ -67,6 +71,7 @@ const SHUTTER_SECONDS = [
   1,
 ] as const;
 const ISO_STOPS = [100, 200, 400, 800, 1600, 3200, 6400] as const;
+const ND_EASTER_EGG_SHUTTER_SEC = 1 / 15;
 
 function sliderClass() {
   return 'w-full accent-primary';
@@ -77,12 +82,15 @@ function labelClass() {
 }
 
 export default function ExposureTriangleInteractive() {
-  const [fIndex, setFIndex] = useState(2);
-  const [shutterIndex, setShutterIndex] = useState(2);
-  const [isoIndex, setIsoIndex] = useState(1);
+  const [fIndex, setFIndex] = useState(4);
+  const [shutterIndex, setShutterIndex] = useState(3);
+  const [isoIndex, setIsoIndex] = useState(2);
+  const [ndOn, setNdOn] = useState(false);
   const [focusPlane, setFocusPlane] = useState<LearnFocusPlane>('foreground');
   const [focusMark, setFocusMark] = useState<LearnFocusMark>({ x: 380, y: 350, phase: 'white' });
   const [assist, setAssist] = useState<{ aperture: number; iso: number } | null>(null);
+  const [activeControl, setActiveControl] = useState<ExposureGuideSectionId | null>(null);
+  const [goal, setGoal] = useState<ExposureTriangleGoalId>('balanced');
   const [focusReveal, setFocusReveal] = useState(0);
   const focusAssistTimer = useRef(0);
   const clipAmounts = useRef({ white: 0, black: 0 });
@@ -90,6 +98,8 @@ export default function ExposureTriangleInteractive() {
   const f = F_STOPS[fIndex];
   const shutterSec = SHUTTER_SECONDS[shutterIndex];
   const iso = ISO_STOPS[isoIndex];
+  const ndStops = ndOn ? LEARN_ND32_STOPS : 0;
+  const showNdFilter = shutterSec > ND_EASTER_EGG_SHUTTER_SEC || ndOn;
 
   const {
     brightnessMultiplier,
@@ -100,10 +110,13 @@ export default function ExposureTriangleInteractive() {
     diffractionBlur,
     vignetteOpacity,
     birdMotionBlurX,
+    cloudMotionBlurX,
+    foliageSway,
+    waterfallVariant,
     isoNoiseGrain,
     histogramBins,
   } = useMemo(() => {
-    const stops = exposureStops(f, shutterSec, iso);
+    const stops = exposureStops(f, shutterSec, iso, ndStops);
     const clips = exposureClipOverlays(stops);
     const maxFIndex = F_STOPS.length - 1;
     const brightnessMultiplier = exposureBrightnessMultiplier(stops);
@@ -117,6 +130,9 @@ export default function ExposureTriangleInteractive() {
       diffractionBlur: apertureDiffractionBlurStd(fIndex, LEARN_OPTIMAL_APERTURE_INDEX, maxFIndex),
       vignetteOpacity: apertureVignetteOpacity(fIndex),
       birdMotionBlurX: shutterMotionBlurStdX(shutterSec),
+      cloudMotionBlurX: cloudMotionBlurStdX(shutterSec),
+      foliageSway: foliageSwayDeg(shutterSec),
+      waterfallVariant: waterfallVariantForShutter(shutterSec),
       isoNoiseGrain,
       histogramBins: exposureHistogramBins(
         brightnessMultiplier,
@@ -125,7 +141,7 @@ export default function ExposureTriangleInteractive() {
         isoNoiseGrain.strength,
       ),
     };
-  }, [f, shutterSec, iso, fIndex]);
+  }, [f, shutterSec, iso, fIndex, ndStops]);
 
   clipAmounts.current = { white: clipWhite, black: clipBlack };
 
@@ -137,9 +153,9 @@ export default function ExposureTriangleInteractive() {
       window.clearTimeout(focusAssistTimer.current);
       setAssist(null);
       setFocusPlane(plane);
-      return 'immediate' as const;
+      return 'accepted' as const;
     }
-    const correction = focusExposureCorrection(shutterSec, F_STOPS, ISO_STOPS);
+    const correction = focusExposureCorrection(shutterSec, F_STOPS, ISO_STOPS, ndStops);
     if (!correction.reachable) {
       window.clearTimeout(focusAssistTimer.current);
       setAssist(null);
@@ -153,12 +169,12 @@ export default function ExposureTriangleInteractive() {
       focusAssistTimer.current = window.setTimeout(() => setAssist(null), FOCUS_MARK_HIDE_MS);
     }, LEARN_SCENE_TRANSITION_MS);
     return 'wait' as const;
-  }, [shutterSec]);
+  }, [ndStops, shutterSec]);
 
   const assisted = assist == null
     ? null
     : (() => {
-      const stops = exposureStops(assist.aperture, shutterSec, assist.iso);
+      const stops = exposureStops(assist.aperture, shutterSec, assist.iso, ndStops);
       const clips = exposureClipOverlays(stops);
       return {
         brightness: exposureBrightnessMultiplier(stops),
@@ -207,186 +223,228 @@ export default function ExposureTriangleInteractive() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [birdMotionBlurX, diffractionBlur, focusDepth, focusPlane, stopsFromMiddle, sunDisk.color, sunDisk.opacity, viewBrightness, viewClipBlack, viewClipWhite, vignetteOpacity]);
+  }, [birdMotionBlurX, cloudMotionBlurX, foliageSway, waterfallVariant, diffractionBlur, focusDepth, focusPlane, stopsFromMiddle, sunDisk.color, sunDisk.opacity, viewBrightness, viewClipBlack, viewClipWhite, vignetteOpacity]);
 
   const exposureHint = pixelRead?.hint ?? exposureBaselineHint(stopsFromMiddle, clipWhite, clipBlack);
   const displayedHistogram = pixelRead?.bins ?? histogramBins;
 
   return (
     <div
-      className="flex w-full max-w-3xl flex-col gap-8"
+      className="flex w-full min-w-0 flex-1 flex-col gap-6 lg:flex-row lg:items-start lg:gap-8"
     >
       <div
-        ref={previewRef}
-        className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl border border-border-color bg-[#1a1f28] shadow-inner"
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-6"
       >
         <div
-          className="absolute inset-0"
-          style={{ filter: `brightness(${viewBrightness})`, transition: learnSceneTransition }}
+          className="overflow-hidden rounded-2xl border border-border-color bg-black"
         >
-          <LayeredPhotoScene
-            focusDepth={focusDepth}
-            focusPlane={focusPlane}
-            onFocusPlaneChange={handleFocusPlane}
-            focusReveal={focusReveal}
-            birdMotionBlurX={birdMotionBlurX}
-            diffractionBlur={diffractionBlur}
-            onFocusMarkChange={setFocusMark}
+          <div
+            ref={previewRef}
+            className="relative aspect-[16/10] w-full overflow-hidden bg-[#1a1f28] shadow-inner"
+          >
+            <div
+              className="absolute inset-0"
+              style={{ filter: `brightness(${viewBrightness})`, transition: learnSceneTransition }}
+            >
+              <LayeredPhotoScene
+                focusDepth={focusDepth}
+                focusPlane={focusPlane}
+                onFocusPlaneChange={handleFocusPlane}
+                focusReveal={focusReveal}
+                birdMotionBlurX={birdMotionBlurX}
+                cloudMotionBlurX={cloudMotionBlurX}
+                foliageSwayDeg={foliageSway}
+                waterfallVariant={waterfallVariant}
+                diffractionBlur={diffractionBlur}
+                onFocusMarkChange={setFocusMark}
+              />
+            </div>
+            <IsoNoiseGrainOverlay
+              grain={isoNoiseGrain}
+            />
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                mixBlendMode: 'plus-lighter',
+                opacity: sunHighlightStrength(viewBrightness) * 0.15,
+                transition: learnSceneTransition,
+                background: `radial-gradient(ellipse 68% 22% at 65% 22%, #ffffff 0%, #ffffff 5%, ${sceneColors.sun} 28%, transparent 72%)`,
+              }}
+              aria-hidden
+            />
+            <div
+              className="pointer-events-none absolute inset-0 bg-white"
+              style={{ opacity: viewClipWhite, mixBlendMode: 'plus-lighter', transition: learnSceneTransition }}
+              aria-hidden
+            />
+            <div
+              className="pointer-events-none absolute inset-0 bg-black"
+              style={{ opacity: viewClipBlack, transition: learnSceneTransition }}
+              aria-hidden
+            />
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                opacity: vignetteOpacity,
+                transition: learnSceneTransition,
+                background:
+                  'radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.38) 100%)',
+              }}
+              aria-hidden
+            />
+            <div
+              className="pointer-events-none absolute aspect-square w-[2.6%] rounded-full mix-blend-plus-lighter"
+              style={{
+                left: '65%',
+                top: '22%',
+                transform: 'translate(-50%, -50%)',
+                background: sunDisk.color,
+                opacity: sunDisk.opacity,
+                transition: learnSceneTransition,
+                filter: 'blur(2px)',
+              }}
+              aria-hidden
+            />
+            <FocusSquare
+              mark={focusMark}
+            />
+            <ExposureHistogram
+              bins={displayedHistogram}
+            />
+            {showNdFilter ? (
+              <ExposureTriangleNdOverlay
+                ndOn={ndOn}
+                onToggle={() => {
+                  setNdOn((current) => !current);
+                  setActiveControl('nd');
+                }}
+              />
+            ) : null}
+            <div
+              className="pointer-events-none absolute inset-0 z-10"
+              style={{
+                boxShadow:
+                  'inset 0 12px 0 0 #000, inset 12px 0 0 0 #000, inset -12px 0 0 0 #000',
+              }}
+              aria-hidden
+            />
+          </div>
+          <ExposureTriangleSettingsLetterbox
+            f={f}
+            shutterLabel={SHUTTER_LABELS[shutterIndex]}
+            iso={iso}
+            ndLabel={ndOn ? 'ND32' : undefined}
           />
         </div>
-        <IsoNoiseGrainOverlay
-          grain={isoNoiseGrain}
-        />
+
         <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            mixBlendMode: 'plus-lighter',
-            opacity: sunHighlightStrength(viewBrightness) * 0.15,
-            transition: learnSceneTransition,
-            background: `radial-gradient(ellipse 68% 22% at 65% 22%, #ffffff 0%, #ffffff 5%, ${sceneColors.sun} 28%, transparent 72%)`,
-          }}
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute inset-0 bg-white"
-          style={{ opacity: viewClipWhite, mixBlendMode: 'plus-lighter', transition: learnSceneTransition }}
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute inset-0 bg-black"
-          style={{ opacity: viewClipBlack, transition: learnSceneTransition }}
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            opacity: vignetteOpacity,
-            transition: learnSceneTransition,
-            background:
-              'radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.38) 100%)',
-          }}
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute aspect-square w-[2.6%] rounded-full mix-blend-plus-lighter"
-          style={{
-            left: '65%',
-            top: '22%',
-            transform: 'translate(-50%, -50%)',
-            background: sunDisk.color,
-            opacity: sunDisk.opacity,
-            transition: learnSceneTransition,
-            filter: 'blur(2px)',
-          }}
-          aria-hidden
-        />
-        <FocusSquare
-          mark={focusMark}
-        />
-        <ExposureHistogram
-          bins={displayedHistogram}
-        />
-        <div
-          className="pointer-events-none absolute inset-0 z-10 rounded-2xl"
-          style={{ boxShadow: 'inset 0 0 0 10px #000' }}
-          aria-hidden
-        />
-        <div
-          className="absolute inset-x-0 bottom-0 z-20 bg-linear-to-t from-black/55 to-transparent p-4 pt-10 pointer-events-none"
+          className="grid gap-6 sm:grid-cols-3"
         >
-          <p
-            className="text-center text-sm font-medium text-white/95 sm:text-base"
+          <div
+            className="flex flex-col gap-2"
           >
-            {exposureHint}
-          </p>
+            <label
+              htmlFor="learn-exposure-aperture"
+              className={labelClass()}
+            >
+              Aperture
+              {' '}
+              f/
+              {f}
+            </label>
+            <input
+              id="learn-exposure-aperture"
+              type="range"
+              min={0}
+              max={F_STOPS.length - 1}
+              value={fIndex}
+              onChange={(e) => {
+                setFIndex(Number(e.target.value));
+                setActiveControl('aperture');
+              }}
+              className={sliderClass()}
+            />
+            <p
+              className="text-xs text-foreground/60"
+            >
+              Wider aperture (lower f-number) lets in more light.
+            </p>
+          </div>
+
+          <div
+            className="flex flex-col gap-2"
+          >
+            <label
+              htmlFor="learn-exposure-shutter"
+              className={labelClass()}
+            >
+              Shutter speed
+              {' '}
+              {SHUTTER_LABELS[shutterIndex]}
+            </label>
+            <input
+              id="learn-exposure-shutter"
+              type="range"
+              min={0}
+              max={SHUTTER_SECONDS.length - 1}
+              value={shutterIndex}
+              onChange={(e) => {
+                setShutterIndex(Number(e.target.value));
+                setActiveControl('shutter');
+              }}
+              className={sliderClass()}
+            />
+            <p
+              className="text-xs text-foreground/60"
+            >
+              Shutter speed slower than 1/500 blurs the birds; a faster shutter speed freezes them.
+            </p>
+          </div>
+
+          <div
+            className="flex flex-col gap-2"
+          >
+            <label
+              htmlFor="learn-exposure-iso"
+              className={labelClass()}
+            >
+              ISO
+              {' '}
+              {iso}
+            </label>
+            <input
+              id="learn-exposure-iso"
+              type="range"
+              min={0}
+              max={ISO_STOPS.length - 1}
+              value={isoIndex}
+              onChange={(e) => {
+                setIsoIndex(Number(e.target.value));
+                setActiveControl('iso');
+              }}
+              className={sliderClass()}
+            />
+            <p
+              className="text-xs text-foreground/60"
+            >
+              Higher ISO amplifies the signal (and noise).
+            </p>
+          </div>
         </div>
       </div>
-
-      <div
-        className="grid gap-6 sm:grid-cols-3"
-      >
-        <div
-          className="flex flex-col gap-2"
-        >
-          <label
-            htmlFor="learn-exposure-aperture"
-            className={labelClass()}
-          >
-            Aperture
-            {' '}
-            f/
-            {f}
-          </label>
-          <input
-            id="learn-exposure-aperture"
-            type="range"
-            min={0}
-            max={F_STOPS.length - 1}
-            value={fIndex}
-            onChange={(e) => setFIndex(Number(e.target.value))}
-            className={sliderClass()}
-          />
-          <p
-            className="text-xs text-foreground/60"
-          >
-            Wider aperture (lower f-number) lets in more light.
-          </p>
-        </div>
-
-        <div
-          className="flex flex-col gap-2"
-        >
-          <label
-            htmlFor="learn-exposure-shutter"
-            className={labelClass()}
-          >
-            Shutter
-            {' '}
-            {SHUTTER_LABELS[shutterIndex]}
-          </label>
-          <input
-            id="learn-exposure-shutter"
-            type="range"
-            min={0}
-            max={SHUTTER_SECONDS.length - 1}
-            value={shutterIndex}
-            onChange={(e) => setShutterIndex(Number(e.target.value))}
-            className={sliderClass()}
-          />
-          <p
-            className="text-xs text-foreground/60"
-          >
-            Slower shutter keeps the sensor exposed longer and can blur moving birds.
-          </p>
-        </div>
-
-        <div
-          className="flex flex-col gap-2"
-        >
-          <label
-            htmlFor="learn-exposure-iso"
-            className={labelClass()}
-          >
-            ISO
-            {' '}
-            {iso}
-          </label>
-          <input
-            id="learn-exposure-iso"
-            type="range"
-            min={0}
-            max={ISO_STOPS.length - 1}
-            value={isoIndex}
-            onChange={(e) => setIsoIndex(Number(e.target.value))}
-            className={sliderClass()}
-          />
-          <p
-            className="text-xs text-foreground/60"
-          >
-            Higher ISO amplifies the signal (and noise).
-          </p>
-        </div>
-      </div>
+      <ExposureTriangleGuidePanel
+        goal={goal}
+        onGoalChange={setGoal}
+        f={f}
+        fIndex={fIndex}
+        shutterLabel={SHUTTER_LABELS[shutterIndex]}
+        shutterSec={shutterSec}
+        iso={iso}
+        exposureHint={exposureHint}
+        focusPlane={focusPlane}
+        ndOn={ndOn}
+        activeControl={activeControl}
+      />
     </div>
   );
 }

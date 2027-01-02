@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { routes } from '@/config/routes';
 import {
   getLearnInteractiveEntry,
-  learnInteractivesHubPath,
   lessonTitleForInteractive,
 } from '@/content/learn/interactives/catalog';
 import type { LearnInteractiveId } from '@/content/learn/interactives/registry';
@@ -14,9 +13,11 @@ import { learnInteractives } from '@/content/learn/interactives/registry';
 
 import {
   learnDesktopBodyPad,
+  learnDesktopPageGutter,
   learnMobileBelowHeadingIntro,
   learnMobileBodyPad,
   learnMobileScrollBottomPad,
+  learnWideColumnClass,
 } from './learnMobileChrome';
 import LearnInteractiveStandaloneMobileHeader from './LearnInteractiveStandaloneMobileHeader';
 import LearnScrollPane from './LearnScrollPane';
@@ -35,11 +36,18 @@ export default function LearnInteractiveStandalone({
     return null;
   }
 
-  const lessonHref = `${routes.learn.url}/${entry.lessonSlug}`;
+  const lessonSlug = entry.lessonSlug;
+  const lessonHref = lessonSlug ? `${routes.learn.url}/${lessonSlug}` : null;
   const lessonTitle = lessonTitleForInteractive(entry);
+  const isFieldCamera = interactiveId === 'field-camera';
+  const contentColumnClass = isFieldCamera
+    ? 'mx-auto w-full max-w-7xl'
+    : learnWideColumnClass;
 
   return (
-    <LearnScrollPane>
+    <LearnScrollPane
+      className={learnDesktopPageGutter}
+    >
       <LearnInteractiveStandaloneMobileHeader
         title={entry.title}
       />
@@ -48,63 +56,47 @@ export default function LearnInteractiveStandalone({
           learnMobileBodyPad,
           learnMobileBelowHeadingIntro,
           learnDesktopBodyPad,
-          'sm:px-6',
           learnMobileScrollBottomPad,
+          contentColumnClass,
         )}
       >
         <header
-          className="mx-auto mb-4 hidden w-full max-w-6xl sm:mb-6 sm:block sm:px-6"
+          className="mb-4 hidden sm:mb-6 sm:block"
         >
-          <p
-            className="text-sm font-medium text-foreground/60"
-          >
-            <Link
-              href={routes.learn.url}
-              prefetch={false}
-              className="text-primary hover:underline"
-            >
-              Learn
-            </Link>
-            {' '}
-            /{' '}
-            <Link
-              href={learnInteractivesHubPath()}
-              prefetch={false}
-              className="text-primary hover:underline"
-            >
-              Interactives
-            </Link>
-          </p>
           <div
-            className="mt-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
+            className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
           >
             <h1
               className="font-heading text-2xl font-semibold text-foreground"
             >
               {entry.title}
             </h1>
+            {lessonHref && lessonTitle ? (
+              <Link
+                href={lessonHref}
+                prefetch={false}
+                className="shrink-0 text-sm font-medium text-primary hover:underline"
+              >
+                From lesson: {lessonTitle}
+              </Link>
+            ) : null}
+          </div>
+        </header>
+        {lessonHref && lessonTitle ? (
+          <p
+            className="mb-4 text-sm sm:hidden"
+          >
             <Link
               href={lessonHref}
               prefetch={false}
-              className="shrink-0 text-sm font-medium text-primary hover:underline"
+              className="font-medium text-primary hover:underline"
             >
-              Open in {lessonTitle}
+              From lesson: {lessonTitle}
             </Link>
-          </div>
-        </header>
-        <p
-          className="mx-auto mb-4 max-w-6xl text-sm sm:hidden"
-        >
-          <Link
-            href={lessonHref}
-            prefetch={false}
-            className="font-medium text-primary hover:underline"
-          >
-            Open in {lessonTitle}
-          </Link>
-        </p>
+          </p>
+        ) : null}
         <div
-          className="mx-auto flex w-full max-w-6xl flex-col sm:px-6"
+          className="flex w-full flex-col"
         >
           <Interactive />
         </div>

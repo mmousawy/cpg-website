@@ -43,7 +43,7 @@ export default function ExposureHistogram({ bins }: ExposureHistogramProps) {
 
   return (
     <div
-      className="pointer-events-none absolute top-3 right-3 z-20 rounded-md border border-white/25 bg-black/60 p-1.5 shadow-sm backdrop-blur-sm"
+      className="pointer-events-none absolute top-5 right-5 z-20 rounded-md border border-white/25 bg-black/60 p-1.5 shadow-sm backdrop-blur-sm"
       aria-hidden
     >
       <svg

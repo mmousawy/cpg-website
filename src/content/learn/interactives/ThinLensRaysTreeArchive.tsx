@@ -10,12 +10,14 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 
+import SensorPreviewPanel from './SensorPreviewTreeArchive';
 import {
   APERTURE_PLANE_OFFSET,
   buildTwoGroupFanRays,
   evaluateTwoGroupZoom,
   focusState,
   rayDisplayPath,
+  sensorExposureFromFanRays,
   zoomFocalLengthLimits,
   zoomGroupSeparation,
   type ConvexLensRays,
@@ -35,8 +37,8 @@ const SCENE_BOUNDS = {
   maxY: 5000,
 } as const;
 
-/** Colored tree sprite (CC0); see `public/learn/objects/TREE_OBJECT_LICENSE.md`. */
-const TREE_OBJECT_SRC = '/learn/objects/tree-object.png';
+/** SVG tree sprite; see `public/learn/objects/TREE_OBJECT_LICENSE.md`. */
+const TREE_OBJECT_SRC = '/learn/objects/tree-object.svg';
 const TREE_OBJECT_ASPECT = 1;
 /** World-space sprite height (independent of camera axis drag). */
 const TREE_DISPLAY_HEIGHT = 88;
@@ -216,42 +218,55 @@ export default function ThinLensRaysInteractive() {
 
   const focus = focusState(physics.focusError, focalLength);
 
+  const sensorYMin = -CAMERA_BODY_HALF_HEIGHT + SENSOR_STRIP_INSET;
+  const sensorYMax = CAMERA_BODY_HALF_HEIGHT - SENSOR_STRIP_INSET;
+
   const geometry = useMemo(() => {
     const objectX = objectWorldX;
     const sensorX = sensorWorldX;
     const tipY = objectWorldY;
     const drawEndX = Math.max(sensorX + 400, VIEW_WIDTH + 240);
+    const fanRays = buildTwoGroupFanRays({
+      objectX,
+      emitCenterY: objectCenterHeight,
+      emitRadius: TREE_FAN_EMIT_RADIUS,
+      frontX: frontLensX,
+      rearX: rearLensX,
+      apertureX,
+      apertureHalfHeight,
+      lensHalfHeight: LENS_ELEMENT_RY,
+      barrelHalfHeight: BARREL_HALF_HEIGHT,
+      drawEndX,
+    });
     const lensRays: ConvexLensRays = {
       rays: [],
-      fanRays: buildTwoGroupFanRays({
-        objectX,
-        emitCenterY: objectCenterHeight,
-        emitRadius: TREE_FAN_EMIT_RADIUS,
-        frontX: frontLensX,
-        rearX: rearLensX,
-        apertureX,
-        apertureHalfHeight,
-        lensHalfHeight: LENS_ELEMENT_RY,
-        barrelHalfHeight: BARREL_HALF_HEIGHT,
-        drawEndX,
-      }),
+      fanRays,
       imagePoint: physics.imageDistance !== null
         ? { x: rearLensX + physics.imageDistance, y: physics.imageHeight ?? 0 }
         : null,
       virtual: group.virtual,
     };
+    const sensorExposure = sensorExposureFromFanRays({
+      fanRays,
+      rearX: rearLensX,
+      sensorX,
+      sensorYMin,
+      sensorYMax,
+      barrelHalfHeight: BARREL_HALF_HEIGHT,
+    });
 
     return {
       objectX,
       sensorX,
       tipY,
       lensRays,
+      sensorExposure,
       barrelFrontX,
       apertureX,
       frontLensX,
       rearLensX,
-      sensorYMin: -CAMERA_BODY_HALF_HEIGHT + SENSOR_STRIP_INSET,
-      sensorYMax: CAMERA_BODY_HALF_HEIGHT - SENSOR_STRIP_INSET,
+      sensorYMin,
+      sensorYMax,
       cameraAxisSvgY: cameraAxisSvgY(cameraWorldY),
       drawEndX,
     };
@@ -269,6 +284,8 @@ export default function ThinLensRaysInteractive() {
     physics.imageDistance,
     physics.imageHeight,
     sensorWorldX,
+    sensorYMin,
+    sensorYMax,
   ]);
 
   const applyDrag = useCallback((
@@ -438,8 +455,24 @@ export default function ThinLensRaysInteractive() {
   }, []);
 
   const summary = useMemo(() => {
-    return focus === 'in-focus' ? 'In focus' : 'Out of focus';
-  }, [focus]);
+    const exposure = geometry.sensorExposure;
+    if (exposure.transmittingRays === 0) {
+      return 'No light clears the iris — the sensor stays dark.';
+    }
+    if (exposure.raysOnSensor === 0) {
+      return 'Rays leave the lens but miss the sensor strip — nothing is recorded.';
+    }
+    if (focus === 'in-focus' || exposure.blurHalfHeight < 1.2) {
+      return 'Rays meet on the sensor — the preview looks sharp.';
+    }
+    if (focus === 'behind') {
+      return 'Focus plane sits behind the sensor — the bundle spreads on the chip.';
+    }
+    if (focus === 'in-front') {
+      return 'Focus plane sits in front of the sensor — the bundle spreads on the chip.';
+    }
+    return 'The sensor records whatever light actually reaches the strip.';
+  }, [focus, geometry.sensorExposure]);
 
   const dragHandleClass =
     'pointer-events-auto cursor-grab touch-none active:cursor-grabbing focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
@@ -451,66 +484,79 @@ export default function ThinLensRaysInteractive() {
       className="flex w-full flex-col gap-4"
     >
       <div
-        ref={viewportRef}
-        className="relative h-[min(52vh,520px)] min-h-[260px] w-full overflow-hidden rounded-xl border border-border-color bg-background-light"
-        aria-labelledby={summaryId}
-        data-prevent-pull-refresh=""
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        className="flex flex-col gap-3 lg:flex-row lg:items-stretch"
       >
         <div
-          className={panSurfaceClass}
-          aria-hidden
-          onPointerDown={onPointerDown('pan')}
-        />
-        <svg
-          ref={svgRef}
-          viewBox={`${viewPanX} ${viewPanY} ${viewBoxW} ${viewBoxH}`}
-          className="pointer-events-none relative z-10 block h-full w-full touch-none select-none text-foreground"
-          preserveAspectRatio="xMidYMid meet"
-          role="img"
-          aria-label="Side-view camera with light fan from the object and aperture-clipped rays — scroll to zoom, drag empty space to pan, drag the object or camera body"
+          ref={viewportRef}
+          className="relative h-[min(42vh,440px)] min-h-[220px] w-full min-w-0 flex-1 overflow-hidden rounded-xl border border-border-color bg-background-light lg:h-[min(52vh,520px)]"
+          aria-labelledby={summaryId}
+          data-prevent-pull-refresh=""
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
         >
-          <line
-            x1={SCENE_BOUNDS.minX}
-            y1={geometry.cameraAxisSvgY}
-            x2={SCENE_BOUNDS.maxX}
-            y2={geometry.cameraAxisSvgY}
-            className="pointer-events-none stroke-border-color-strong"
-            strokeWidth={1 / viewScale}
+          <div
+            className={panSurfaceClass}
+            aria-hidden
+            onPointerDown={onPointerDown('pan')}
           />
-          <DraggableCamera
-            frontLensX={geometry.frontLensX}
-            rearLensX={geometry.rearLensX}
-            barrelFrontX={geometry.barrelFrontX}
-            sensorX={geometry.sensorX}
-            axisSvgY={geometry.cameraAxisSvgY}
-            className={dragHandleClass}
-            onPointerDown={onPointerDown('camera')}
-          />
-          <RayLines
-            lensRays={geometry.lensRays}
-            lensX={geometry.rearLensX}
-            sensorX={geometry.sensorX}
-            sensorYMin={geometry.sensorYMin}
-            sensorYMax={geometry.sensorYMax}
-            barrelHalfHeight={BARREL_HALF_HEIGHT}
-            drawEndX={geometry.drawEndX}
-            worldModelYOffset={cameraWorldY}
-          />
-          <ApertureBlades
-            x={geometry.apertureX}
-            axisSvgY={geometry.cameraAxisSvgY}
-            apertureHalfHeight={apertureHalfHeight}
-          />
-          <DraggableObject
-            objectX={geometry.objectX}
-            tipWorldY={geometry.tipY}
-            className={dragHandleClass}
-            onPointerDown={onPointerDown('object')}
-          />
-        </svg>
+          <svg
+            ref={svgRef}
+            viewBox={`${viewPanX} ${viewPanY} ${viewBoxW} ${viewBoxH}`}
+            className="pointer-events-none relative z-10 block h-full w-full touch-none select-none text-foreground"
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label="Side-view camera with light fan from the object and aperture-clipped rays — scroll to zoom, drag empty space to pan, drag the object or camera body"
+          >
+            <line
+              x1={SCENE_BOUNDS.minX}
+              y1={geometry.cameraAxisSvgY}
+              x2={SCENE_BOUNDS.maxX}
+              y2={geometry.cameraAxisSvgY}
+              className="pointer-events-none stroke-border-color-strong"
+              strokeWidth={1 / viewScale}
+            />
+            <DraggableCamera
+              frontLensX={geometry.frontLensX}
+              rearLensX={geometry.rearLensX}
+              barrelFrontX={geometry.barrelFrontX}
+              sensorX={geometry.sensorX}
+              axisSvgY={geometry.cameraAxisSvgY}
+              className={dragHandleClass}
+              onPointerDown={onPointerDown('camera')}
+            />
+            <RayLines
+              lensRays={geometry.lensRays}
+              lensX={geometry.rearLensX}
+              sensorX={geometry.sensorX}
+              sensorYMin={geometry.sensorYMin}
+              sensorYMax={geometry.sensorYMax}
+              barrelHalfHeight={BARREL_HALF_HEIGHT}
+              drawEndX={geometry.drawEndX}
+              worldModelYOffset={cameraWorldY}
+            />
+            <ApertureBlades
+              x={geometry.apertureX}
+              axisSvgY={geometry.cameraAxisSvgY}
+              apertureHalfHeight={apertureHalfHeight}
+            />
+            <DraggableObject
+              objectX={geometry.objectX}
+              tipWorldY={geometry.tipY}
+              className={dragHandleClass}
+              onPointerDown={onPointerDown('object')}
+            />
+          </svg>
+        </div>
+
+        <SensorPreviewPanel
+          className="h-[min(36vh,280px)] w-full shrink-0 lg:h-auto lg:w-[min(38%,360px)]"
+          exposure={geometry.sensorExposure}
+          objectDistance={objectDistance}
+          focalLength={focalLength}
+          axisOffsetY={objectCenterHeight}
+          fNumber={apertureFNumber}
+        />
       </div>
 
       <div

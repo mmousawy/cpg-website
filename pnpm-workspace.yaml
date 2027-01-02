@@ -23,3 +23,11 @@ minimumReleaseAgeExclude:
   - '@tanstack/react-query@5.106.1 || 5.107.1'
   - playwright-core@1.65.0
   - playwright@1.65.0
+  - '@hookform/resolvers@7.1.1'
+  - '@react-email/render@2.3.3'
+  - react-email@6.11.24
+  - resend@6.51.3
+  - swiper@14.6.0
+
+patchedDependencies:
+  '@react-three/fiber@9.8.2': patches/@react-three__fiber@9.8.2.patch
