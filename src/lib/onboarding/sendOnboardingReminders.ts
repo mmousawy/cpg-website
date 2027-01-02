@@ -1,5 +1,5 @@
 import { sendAppEmailBatch } from '@/lib/email/sendAppEmail';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 import { OnboardingReminderEmail } from '@/emails/onboarding-reminder';
 import { getEmailSiteUrl } from '@/emails/utils/siteUrl';

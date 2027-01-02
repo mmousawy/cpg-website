@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import ContactEmail from '@/emails/contact';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 const CONTACT_EMAIL = 'murtada.al.mousawy@gmail.com';
 

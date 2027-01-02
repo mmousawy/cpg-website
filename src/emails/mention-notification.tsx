@@ -1,4 +1,4 @@
-import { Column, Img, Link, Row, Section, Text } from '@react-email/components';
+import { Column, Img, Link, Row, Section, Text } from 'react-email';
 
 import EmailButton from '@/emails/components/EmailButton';
 import EmailHeading from '@/emails/components/EmailHeading';

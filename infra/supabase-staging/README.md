@@ -345,8 +345,8 @@ Point the **staging** Coolify app at staging Supabase only. Rebuild after any `N
 Apply to **staging first**, verify, then production:
 
 ```bash
-supabase db push --db-url "$STAGING_DB_URL"
-supabase db push --db-url "$PRODUCTION_DB_URL"
+supabase db push --remote="$STAGING_DB_URL" --yes
+supabase db push --remote="$PRODUCTION_DB_URL" --yes
 ```
 
 ## Image transforms: preserve color profiles

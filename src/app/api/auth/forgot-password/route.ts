@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import ResetPasswordTemplate from '@/emails/auth/reset-password';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 // Generate a secure random token
 function generateToken(): string {

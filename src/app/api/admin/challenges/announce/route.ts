@@ -9,7 +9,7 @@ import { createNotification } from '@/lib/notifications/create';
 import { encrypt } from '@/utils/encrypt';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 export async function POST(request: NextRequest) {
   const supabase = await createClient();

@@ -1,5 +1,5 @@
 import { sendAppEmail } from '@/lib/email/sendAppEmail';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 

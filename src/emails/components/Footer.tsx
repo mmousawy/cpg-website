@@ -3,7 +3,7 @@ import {
   Link,
   Section,
   Text,
-} from '@react-email/components';
+} from 'react-email';
 
 import { socialLinks } from '@/config/socials';
 import { getEmailAssetsUrl, getEmailSiteUrl } from '@/emails/utils/siteUrl';

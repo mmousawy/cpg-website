@@ -5,7 +5,7 @@ import {
   Row,
   Section,
   Text,
-} from '@react-email/components';
+} from 'react-email';
 
 import { formatEventDate, formatEventTime } from '@/lib/events/format';
 import { CPGEvent } from '@/types/events';

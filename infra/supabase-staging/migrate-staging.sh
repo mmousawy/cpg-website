@@ -44,5 +44,5 @@ fi
 
 cd "$ROOT"
 echo "Pushing migrations to staging database..."
-supabase db push --db-url "$DB_URL"
+supabase db push --remote="$DB_URL" --yes
 echo "Done. Staging schema is ready (empty content tables)."

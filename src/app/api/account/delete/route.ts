@@ -6,7 +6,7 @@ import { isServiceAccountFromProfileRow } from '@/lib/auth/serviceAccount';
 import { notifyAdminsOfMemberSelfDeletion } from '@/lib/notifications/notifyAdminsOfMemberSelfDeletion';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import { NextResponse, after } from 'next/server';
 
 export async function POST() {

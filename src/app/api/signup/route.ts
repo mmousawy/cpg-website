@@ -5,7 +5,7 @@ import { revalidateEventAttendees } from '@/app/actions/revalidate';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { isProfileComplete } from '@/utils/profileCompletion';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import { ConfirmEmail } from '../../../emails/confirm';
 
 export async function POST(request: NextRequest) {

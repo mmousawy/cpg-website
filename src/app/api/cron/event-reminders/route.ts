@@ -11,7 +11,7 @@ import { flushPendingNotifications } from '@/lib/notifications/schedule';
 import { sendOnboardingReminders } from '@/lib/onboarding/sendOnboardingReminders';
 import { encrypt } from '@/utils/encrypt';
 import { createClient } from '@/utils/supabase/server';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 export async function GET(request: NextRequest) {
   // Verify cron secret from Authorization header

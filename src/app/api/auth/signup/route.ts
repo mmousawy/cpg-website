@@ -10,7 +10,7 @@ import { isIpBlocked, upsertSignupSignal } from '@/lib/memberReview/ipBlocking';
 import { getRequestClientMeta } from '@/lib/memberReview/requestClientMeta';
 import { isStagingDeployment } from '@/utils/siteEnvironment';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 // Generate a secure random token
 function generateToken(): string {

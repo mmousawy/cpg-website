@@ -88,7 +88,10 @@ export async function applyWatermark(
   } else if (format === 'webp') {
     pipeline = pipeline.webp({ quality: 95 });
   } else if (format === 'heif') {
-    pipeline = pipeline.heif({ quality: 95 });
+    pipeline = pipeline.heif({
+      quality: 95,
+      compression: metadata.compression ?? 'hevc',
+    });
   }
 
   return pipeline.toBuffer();

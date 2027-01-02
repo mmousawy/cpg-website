@@ -1,4 +1,4 @@
-import { Hr } from '@react-email/components';
+import { Hr } from 'react-email';
 import type { CSSProperties } from 'react';
 
 import { emailDividerStyles } from './styles';

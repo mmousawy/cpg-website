@@ -6,7 +6,7 @@ import WelcomeTemplate from '@/emails/auth/welcome';
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { getRequestSiteUrl } from '@/utils/requestSiteUrl';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 
 // Hash token for comparison
 function hashToken(token: string): string {

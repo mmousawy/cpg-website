@@ -5,7 +5,7 @@ import { purgeAccountByUserId } from '@/lib/accountDeletion/purgeAccountByUserId
 import { shouldSkipNotificationsAndEmails } from '@/lib/auth/isTestEmail';
 import { sendAppEmail } from '@/lib/email/sendAppEmail';
 import { createAdminClient } from '@/utils/supabase/admin';
-import { render } from '@react-email/render';
+import { render } from 'react-email';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { AdminSuspensionDeletionScheduledEmail } from '@/emails/admin-suspension-deletion-scheduled';
